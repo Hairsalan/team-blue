@@ -1,0 +1,27 @@
+# Normalise line endings in the repository.
+* text=auto
+
+# Files executed inside Linux containers MUST keep LF endings,
+# otherwise bash fails with "$'\r': command not found" on Windows clones.
+*.sh            text eol=lf
+*.sql           text eol=lf
+*.cnf           text eol=lf
+*.yml           text eol=lf
+*.yaml          text eol=lf
+Dockerfile      text eol=lf
+Caddyfile       text eol=lf
+Jenkinsfile     text eol=lf
+.env.example    text eol=lf
+
+# Windows scripts
+*.ps1           text eol=crlf
+
+# Binary files
+*.png           binary
+*.jpg           binary
+*.jpeg          binary
+*.gif           binary
+*.ico           binary
+*.pdf           binary
+*.docx          binary
+*.xlsx          binary

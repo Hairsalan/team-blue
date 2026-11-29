@@ -1,0 +1,48 @@
+# =============================================================
+# BluePortal - Docker Compose (local development)
+# =============================================================
+# Phase 1 runs only MySQL. Later phases add, in this same file:
+#   app (Django 5.2), keycloak, caddy (HTTPS), and jenkins.
+#
+# Usage (from the project folder, in PowerShell):
+#   docker compose up -d mysql      # start
+#   docker compose ps               # status (wait for "healthy")
+#   docker compose stop             # stop, keeps data
+# See README.md for import/verification commands.
+# =============================================================
+
+name: blueportal
+
+services:
+  mysql:
+    image: mysql:8.4                 # MySQL 8.4 LTS (receives 8.4.x patch updates)
+    restart: unless-stopped
+    environment:
+      # Fails fast with a clear message if .env is missing these values.
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env (see README)}
+      BLUEPORTAL_DB_NAME: ${BLUEPORTAL_DB_NAME:-blueportal}
+      BLUEPORTAL_DB_USER: ${BLUEPORTAL_DB_USER:-blueportal_app}
+      BLUEPORTAL_DB_PASSWORD: ${BLUEPORTAL_DB_PASSWORD:?Set BLUEPORTAL_DB_PASSWORD in .env (see README)}
+    ports:
+      # Bound to 127.0.0.1 only: reachable from this computer, not from the network.
+      - "127.0.0.1:${MYSQL_HOST_PORT:-3306}:3306"
+    volumes:
+      # Persistent database files (Docker-managed volume, not in the repo).
+      - mysql_data:/var/lib/mysql
+      # BluePortal database scripts (read-only inside the container).
+      - ./scripts/db:/opt/blueportal/db:ro
+      # Runs automatically ONCE, on the very first start with an empty volume:
+      # creates the "blueportal" database and the restricted application user.
+      - ./scripts/db/setup-app-database.sh:/docker-entrypoint-initdb.d/10-setup-app-database.sh:ro
+      # Original datacharmer/test_db clone, mounted READ-ONLY so it can never be modified.
+      - ${TEST_DB_PATH:-../test_db}:/test_db:ro
+    healthcheck:
+      # Uses TCP, so it only reports healthy once first-time initialisation is complete.
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
+volumes:
+  mysql_data:

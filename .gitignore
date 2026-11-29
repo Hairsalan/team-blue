@@ -1,0 +1,64 @@
+# =============================================================
+# BluePortal .gitignore
+# =============================================================
+
+# ---- Secrets and local configuration (NEVER commit) ----------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+secrets/
+
+# ---- Database data, dumps, and backups ------------------------
+# The employees sample data lives in a separate clone of
+# datacharmer/test_db (CC BY-SA 3.0) and must not be copied here.
+/test_db/
+*.dump
+*.sql.gz
+*.sql.zip
+*.bak
+dumps/
+backups/
+mysql-data/
+
+# ---- Python / Django ------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+staticfiles/
+media/
+uploads/
+*.log
+
+# ---- Node (only if front-end tooling is added later) ----------
+node_modules/
+
+# ---- Jenkins / Caddy / Keycloak local runtime data -------------
+jenkins_home/
+caddy_data/
+caddy_config/
+keycloak-data/
+
+# ---- Editors and operating systems ----------------------------
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- Claude Code local settings --------------------------------
+.claude/settings.local.json
