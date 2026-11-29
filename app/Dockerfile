@@ -28,7 +28,12 @@ RUN pip install --no-index --find-links=/wheels /wheels/* && rm -rf /wheels
 RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin blueportal
 WORKDIR /app
 COPY --chown=blueportal:blueportal . /app
-RUN chown blueportal:blueportal /app
+# Private document storage (a Docker volume is mounted here; a new volume
+# inherits this owner and mode). Outside /app and never served by URL.
+RUN chown blueportal:blueportal /app \
+ && mkdir -p /var/lib/blueportal/documents \
+ && chown blueportal:blueportal /var/lib/blueportal/documents \
+ && chmod 750 /var/lib/blueportal/documents
 USER blueportal
 
 # Collect static files at build time (no database or real secret needed).

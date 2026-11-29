@@ -55,6 +55,11 @@
 
 {$BLUEPORTAL_HOST:blueportal.localhost} {
 	import common
+	# First line of defence for uploads; Django enforces the real (smaller)
+	# document size limit and validates every file's type and content.
+	request_body {
+		max_size 25MB
+	}
 	# Caddy sets X-Forwarded-For/-Proto/-Host itself and ignores any such
 	# headers sent by the client (it trusts no upstream proxies).
 	reverse_proxy app:8000

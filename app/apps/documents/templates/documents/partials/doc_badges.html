@@ -1,0 +1,1 @@
+{% load bp_tags %}<span class="badge filetype filetype--{{ document.file_type }}">{{ document.file_type|upper }}</span>{% if document.is_hr_only %} <span class="badge badge--warn">{% icon 'lock' 11 %}HR only</span>{% endif %}{% if document.is_deleted %} <span class="badge badge--neutral">Removed</span>{% endif %}

@@ -1,0 +1,42 @@
+{% extends "core/base.html" %}
+{% load bp_tags %}
+{% block title %}{{ document.title }}{% endblock %}
+
+{% block header %}
+<div class="page-header">
+  <div>
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><ol><li><a href="{% url 'dashboard:index' %}">Home</a></li><li><a href="{% url 'documents:repository' %}">Document repository</a></li><li aria-current="page">{{ document.title|truncatechars:40 }}</li></ol></nav>
+    <h1 class="page-title">{{ document.title }}</h1>
+    <p class="page-subtitle">{% include "documents/partials/doc_badges.html" %} · {{ document.get_category_display }}</p>
+  </div>
+  <div class="page-actions">
+    {% if is_manager %}<a class="btn btn--secondary" href="{% url 'documents:edit' document.pk %}">{% icon 'settings' 16 %}Edit details</a>{% endif %}
+    {% if file_present %}<a class="btn btn--primary" href="{% url 'documents:download' document.pk %}">{% icon 'download' 16 %}Download</a>{% endif %}
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="grid grid--profile">
+  <section class="card" aria-labelledby="about-title">
+    <div class="card__header"><h2 class="card__title" id="about-title">About this document</h2></div>
+    <div class="card__body">
+      {% if document.description %}<p class="prose">{{ document.description|linebreaksbr }}</p>{% else %}<p class="muted">No description.</p>{% endif %}
+      {% if not file_present %}<div class="flash flash--error section-top">The file is missing from storage. Ask HR to upload it again.</div>{% endif %}
+    </div>
+  </section>
+  <section class="card" aria-labelledby="file-title">
+    <div class="card__header"><h2 class="card__title" id="file-title">File</h2></div>
+    <div class="card__body">
+      <dl class="details details--single">
+        <div><dt>File name</dt><dd>{{ document.original_filename }}</dd></div>
+        <div><dt>Type and size</dt><dd>{{ document.file_type|upper }} · {{ document.size_bytes|filesizeformat }}</dd></div>
+        <div><dt>Available to</dt><dd>{{ document.get_visibility_display }}</dd></div>
+        <div><dt>Uploaded</dt><dd>{{ document.uploaded_at|date:"d M Y H:i" }}{% if is_manager %} by {{ document.uploaded_by.get_full_name|default:document.uploaded_by.username }}{% endif %}</dd></div>
+        <div><dt>Last change</dt><dd>{{ document.updated_at|date:"d M Y H:i" }}</dd></div>
+        {% if is_manager %}<div><dt>SHA-256</dt><dd class="mono small">{{ document.sha256 }}</dd></div>{% endif %}
+      </dl>
+    </div>
+  </section>
+</div>
+{% endblock %}

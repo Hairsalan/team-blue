@@ -19,7 +19,7 @@ def sync_role_groups(using="default", verbosity=0, **kwargs):
     from django.contrib.auth.management import create_permissions
 
     # Make sure the permissions exist (they are normally created right after migrate).
-    for label in ("hr", "accounts", "audit"):
+    for label in ("hr", "accounts", "audit", "tickets", "documents"):
         create_permissions(global_apps.get_app_config(label), verbosity=0, using=using)
 
     for role, codes in ROLE_PERMISSIONS.items():

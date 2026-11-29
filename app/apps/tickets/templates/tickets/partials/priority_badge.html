@@ -1,0 +1,1 @@
+{% load bp_tags %}<span class="badge prio prio--{{ ticket.priority }}">{% if ticket.priority == "urgent" or ticket.priority == "high" %}{% icon 'info' 12 %}{% endif %}{{ ticket.get_priority_display }}</span>

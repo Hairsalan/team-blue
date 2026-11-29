@@ -60,6 +60,27 @@ Passwords come from `.env` (`MYSQL_ROOT_PASSWORD`, `BLUEPORTAL_DB_PASSWORD`,
 Phase 3 adds tables to `blueportal` only: `accounts_userprofile` (Keycloak subject, employee number,
 roles at last sign-in) and `audit_auditevent` (append-only audit log), plus Django's auth/session
 tables now in active use. The `employees` database is unchanged.
+
+Phase 5 adds, again only to `blueportal` (Django migrations `tickets.0001`, `documents.0001`,
+`audit.0002`):
+
+| Table | Contents |
+|---|---|
+| `tickets_ticket` | HR request: requester (user), `requester_emp_no` snapshot, category, subject, description, status, priority, assignee, created/updated/resolved timestamps |
+| `tickets_ticketcomment` | Messages on a request; `is_internal` marks HR-only notes |
+| `tickets_ticketevent` | Request history (append-only): kind, actor, from → to, timestamp |
+| `documents_document` | Document metadata: title, description, category, visibility (`all` / `hr`), original and stored file name, type, size, SHA-256, uploader, timestamps, soft-delete fields |
+
+`audit.0002` only adds the `ticket` and `document` categories to the audit log's choices.
+No foreign key points into `employees`; requests store the employee number as a plain integer.
+
+**Document files** are not in MySQL. They live in the Docker volume `blueportal_document_data`
+(mounted at `/var/lib/blueportal/documents` in the app container only) under random names. Back up
+the volume together with the `blueportal` database, because each needs the other:
+
+```powershell
+docker run --rm -v blueportal_document_data:/d -v ${PWD}:/b alpine tar czf /b/documents-backup.tgz -C /d .
+```
 `scripts/new-env.ps1` generates 32-character ones.
 
 > Phase 2 change: in Phase 1 the application user also had a grant on `test_blueportal`. Tests now

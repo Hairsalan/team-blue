@@ -36,6 +36,10 @@ PERMISSION_LABELS = {
     "accounts.view_hr_dashboard": "HR dashboard (aggregate statistics)",
     "accounts.manage_user_access": "Administration: user access",
     "audit.view_auditevent": "Audit log",
+    "tickets.submit_ticket": "Submit and follow own HR requests",
+    "tickets.manage_tickets": "Manage all HR requests (assign, status, internal notes)",
+    "documents.view_general_documents": "Documents shared with all employees",
+    "documents.manage_documents": "Manage HR documents, including HR-only",
 }
 
 

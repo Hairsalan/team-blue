@@ -38,6 +38,13 @@
     });
   });
 
+  /* ---- Confirmation for destructive forms (data-confirm="...") ---- */
+  document.querySelectorAll("form[data-confirm]").forEach(function (form) {
+    form.addEventListener("submit", function (e) {
+      if (!window.confirm(form.getAttribute("data-confirm"))) e.preventDefault();
+    });
+  });
+
   /* ---- Chart tooltips (hover and keyboard focus) ---- */
   var tip = document.getElementById("bp-tooltip");
   function showTip(target) {

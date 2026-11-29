@@ -5,12 +5,12 @@ university enterprise systems project. It is designed as a **modular monolith**:
 one Django application made of clearly separated modules, backed by MySQL, secured
 with Keycloak single sign-on, served over HTTPS by Caddy, and built and deployed by Jenkins.
 
-> **Current status: Phase 4 complete.** Everything a browser talks to is **HTTPS** through
-> **Caddy**: BluePortal at <https://blueportal.localhost> and Keycloak sign-in at
-> <https://sso.blueportal.localhost>. HTTP only redirects to HTTPS, session cookies are
-> Secure, and the app, Keycloak and MySQL ports are no longer exposed. 197 automated tests and
-> 60 live end-to-end checks pass. (BluePortal does **not** use Active Directory; the demo users
-> live in Keycloak.)
+> **Current status: Phase 5 complete.** Employees submit and follow **HR requests**; HR triages,
+> assigns, responds (with internal notes) and resolves them. HR publishes **documents** (PDF/DOCX)
+> to all employees or HR only; every download is authorized by Django and audited. Everything runs
+> over HTTPS (<https://blueportal.localhost>) with Keycloak single sign-on. 230 automated tests,
+> 60 live sign-in/HTTPS checks and 59 live workflow checks pass. (BluePortal does **not** use
+> Active Directory; the demo users live in Keycloak.)
 
 ---
 
@@ -49,12 +49,12 @@ with Keycloak single sign-on, served over HTTPS by Caddy, and built and deployed
 | 5 | Three roles: Employee, HR, Administrator | 3 | **Done** |
 | 6 | Backend-enforced role-based access control (RBAC) | 3 | **Done** |
 | 7 | HTTPS/TLS through Caddy | 4 | **Done** |
-| 8 | HR support ticketing: submission, assignment, status changes, comments, resolution | 5 | Planned |
-| 9 | HR document repository with access restrictions | 6 | Planned |
-| 10 | Audit logging of important user and administrative actions | 3 onward | **Foundation done** (sign-ins, sensitive-data access, access changes) |
+| 8 | HR support ticketing: submission, assignment, status changes, comments, resolution | 5 | **Done** |
+| 9 | HR document repository with access restrictions | 5 | **Done** |
+| 10 | Audit logging of important user and administrative actions | 3–5 | **Done** (sign-ins, sensitive data, access changes, tickets, documents) |
 | 11 | GitHub repository integration | 0 | **Done** (`Hairsalan/team-blue`) |
-| 12 | Jenkins CI/CD pipeline: automated testing, building, deployment | 7 | Planned (test suite and Docker builds ready) |
-| 13 | Jenkins authentication through Keycloak SSO (target, if practical) | 7 | Planned |
+| 12 | Jenkins CI/CD pipeline: automated testing, building, deployment | 6 | Planned (test suite and Docker builds ready) |
+| 13 | Jenkins authentication through Keycloak SSO (target, if practical) | 6 | Planned |
 | — | MySQL 8.4 with validated `employees` sample database | 1 | **Done** |
 
 ## Technology stack
@@ -68,6 +68,7 @@ with Keycloak single sign-on, served over HTTPS by Caddy, and built and deployed
 | Application server | gunicorn 23, static files via WhiteNoise |
 | Database | **MySQL 8.4 LTS**: `employees` (read-only), `blueportal` (app), `keycloak` (identity) |
 | Caching | Django's built-in database cache (no Redis) |
+| Document files | Private Docker volume `document_data` (metadata in MySQL `blueportal`) |
 | Containers | **Docker Compose** |
 | CI/CD | **Jenkins LTS** (Phase 7) |
 
@@ -111,8 +112,12 @@ team-blue/
 │   ├── certs/trust-local-ca.ps1 ← trust / untrust the local CA for your Windows user
 │   ├── keycloak/apply-https-settings.sh ← update a realm imported before Phase 4
 │   ├── db/                      ← database scripts (run inside the MySQL container)
-│   └── sso/verify-sso.py        ← live end-to-end HTTPS + sign-in test (standard-library Python)
-└── app/                         ← the Django application (modules under app/apps/)
+│   └── sso/
+│       ├── verify-sso.py        ← live end-to-end HTTPS + sign-in test (standard-library Python)
+│       └── verify-workflows.py  ← live HR-request and document workflows with the demo accounts
+└── app/                         ← the Django application; modules under app/apps/:
+                                   core, hr, accounts, audit, administration, dashboard, directory,
+                                   departments, tickets (HR requests), documents (HR documents)
 ```
 
 ## Prerequisites
@@ -228,10 +233,39 @@ Roles come from Keycloak, are additive, and are enforced on the server for every
 | HR dashboard (aggregate statistics) | ❌ (home = own profile) | ✅ | ✅ |
 | Administration: user access, role overview | ❌ | ❌ | ✅ |
 | Audit log | ❌ | ❌ | ✅ |
-| HR requests (Phase 5: submit own / manage all) | own | all | – |
+| Submit HR requests, see and reply to **own** requests | ✅ | ✅ | ❌ |
+| See **all** requests; assign, change status/priority, respond, internal notes | ❌ | ✅ | ❌ |
+| Browse and download documents shared with **all employees** | ✅ | ✅ | ❌ |
+| **HR-only** documents; upload, edit, remove, restore documents | ❌ | ✅ | ❌ |
 
-An **Administrator does not see salaries** unless Keycloak *also* assigns the HR role. Every view of
-salary history or personal details is audited; if auditing fails, the data is not shown.
+An **Administrator gets no salary, HR-request or document access** unless Keycloak *also* assigns the
+HR role (Administrator + HR = both columns). Every view of salary history or personal details is
+audited; if auditing fails, the data is not shown.
+
+## HR requests and documents
+
+**HR requests (employees).** *My HR requests* → **New request**: choose a category (payroll,
+benefits, leave, personal data, policy, workplace, other), a subject and a description. The request
+page shows the status, who handles it, HR's replies and the history; you can add follow-up messages
+until it is resolved. Only you and HR staff can see your requests.
+
+**Ticket management (HR).** All requests with counts per status, search (subject, text, employee
+name or number, `HR-000123`) and filters (status: active by default, priority, category, assignee:
+me / unassigned / a person). On a request HR can assign it to an HR colleague, set the priority,
+move it through **Open → In progress → Waiting for employee → Resolved**, reply to the employee or
+add an **internal note** (HR only, never shown to the employee). Every change is in the request's
+history with name and time, and in the audit log.
+
+**Document repository (everyone with access).** Search by title/description/file name, filter by
+category, open details, download. Employees see only documents shared with *all employees*.
+
+**Document management (HR).** **Upload document**: PDF or DOCX up to 10 MB (`DOCUMENT_MAX_UPLOAD_MB`),
+title, description, category and visibility (*all employees* or *HR only*). Edit details or visibility
+later; **Remove** hides a document from everyone (soft delete, file kept) and **Restore** brings it back.
+Uploads are checked by content (a renamed `.exe` is refused; DOCX with macros is refused), stored under a
+random name in the private `document_data` volume, and only ever served through the authorized
+download link. Uploading, downloading, editing, removing and refused attempts are audited (metadata
+only, never contents).
 
 ## URLs
 
@@ -242,6 +276,10 @@ salary history or personal details is audited; if auditing fails, the data is no
 | Employee directory / profile | `/employees/`, e.g. `/employees/10001/` | all roles |
 | Departments | `/departments/`, e.g. `/departments/d005/` | all roles |
 | Administration | `/administration/`, `/users/`, `/audit/` | Administrator |
+| My HR requests / new request | `/requests/`, `/requests/new/`, e.g. `/requests/12/` | Employee (own), HR |
+| Ticket management | `/requests/manage/` | HR |
+| Document repository | `/documents/`, e.g. `/documents/3/`, `/documents/3/download/` | Employee (shared), HR (all) |
+| Document management / upload | `/documents/manage/`, `/documents/manage/upload/` | HR |
 | Keycloak sign-in pages | <https://sso.blueportal.localhost/realms/blueportal/account/> | demo users (own account page) |
 | Keycloak admin console | <https://sso.blueportal.localhost/admin/> | `kcadmin` |
 | `http://...` versions of the above | redirect permanently (308) to `https://` | – |
@@ -270,6 +308,8 @@ Keycloak's own administrator (not a BluePortal user) is `kcadmin`; its password 
 | Logs | `docker compose logs app --tail 50` · `logs keycloak` · `logs caddy` |
 | Run the automated tests | `docker compose run --rm tests` |
 | **Live HTTPS + sign-in test** (all three demo accounts) | `python .\scripts\sso\verify-sso.py` |
+| **Live HR-request + document workflows** (creates a resolved test request and two removed test documents) | `python .\scripts\sso\verify-workflows.py` |
+| Back up the document files | `docker run --rm -v blueportal_document_data:/d -v ${PWD}:/b alpine tar czf /b/documents-backup.tgz -C /d .` (store outside the repo) |
 | Check demo account → employee mappings | `docker compose exec app python manage.py verify_identity_mappings` |
 | Time the main queries (read-only) | `docker compose exec app python manage.py check_hr_queries` |
 | Validate `employees` (counts + SHA-2 + schema) | `docker compose exec mysql bash /opt/blueportal/db/verify-employees.sh` |
@@ -281,11 +321,21 @@ Keycloak's own administrator (not a BluePortal user) is `kcadmin`; its password 
 ## Automated tests
 
 ```powershell
-docker compose run --rm tests              # 197 tests, about 15 seconds
-python .\scripts\sso\verify-sso.py         # 60 live checks against the running stack
+docker compose run --rm tests              # 230 tests, about 15 seconds
+python .\scripts\sso\verify-sso.py         # 60 live sign-in and HTTPS checks
+python .\scripts\sso\verify-workflows.py   # 59 live HR-request and document checks
 ```
 
-- **Automated suite**: the 104 Phase 2 and 76 Phase 3 tests, plus 17 Phase 4 tests: HTTP → HTTPS
+- **Phase 5 tests (33)**: tickets (submission and validation, own-tickets-only lists, 404 + audited
+  denial for another employee's ticket, employees cannot change status/priority/assignee or add internal
+  notes, HR filters/search, assignment only to HR staff, internal notes and priority hidden from the
+  employee, ordered history, no message text in the audit log, admin without HR refused, admin + HR
+  allowed, navigation per role) and documents (PDF/DOCX upload with checksum and random storage name,
+  rejection of wrong types, renamed files, macros, empty and oversized files with nothing written to
+  disk, path-traversal names, general vs HR-only access, downloads only through Django with
+  attachment/no-store/sandbox headers, admin without HR refused, storage not reachable by any URL,
+  metadata edit, soft delete and restore, audit records for every action).
+- **Earlier phases**: the 104 Phase 2 and 76 Phase 3 tests, plus 17 Phase 4 tests: HTTP → HTTPS
   redirect without loops, healthcheck exemption, HSTS, Secure/`__Host-` session and CSRF cookies,
   HTTPS CSRF origin checks, HTTPS-only OIDC callback/logout/next URLs, runtime HTTPS settings
   (every OIDC endpoint https, verification never off), and the audit client IP behind the proxy.
@@ -313,7 +363,8 @@ requests". Then trust the local certificate (above). Your `.env` gains `BLUEPORT
 
 ## Resetting (destructive)
 
-> ⚠️ `docker compose down -v` **deletes ALL data volumes** (databases **and** the local CA).
+> ⚠️ `docker compose down -v` **deletes ALL data volumes** (databases, uploaded HR documents
+> **and** the local CA). Back up `document_data` first (see Everyday commands).
 
 **Reset only Keycloak** (re-imports the realm with the passwords currently in `.env`):
 
@@ -347,6 +398,10 @@ Trusted Root Certification Authorities → "Caddy Local Authority").
 | Sign-in loops back to the sign-in page | Use `https://blueportal.localhost` (cookies are HTTPS-only and host-bound); clear site data if you used older URLs. |
 | "Your account is linked to an employee number that does not exist" | Fix the account's `Employee number` in Keycloak; run `verify_identity_mappings`. |
 | 403 "You don't have access to this page" | Working as designed for your role. |
+| A request or document "can't be found" (404) | You are not allowed to see it (another employee's request, an HR-only or removed document). Existence is deliberately not revealed. |
+| Upload refused: "Only PDF and DOCX files…" / "not a valid PDF/DOCX" / "macros are not allowed" | The file's real content is checked; save it as a normal PDF or a macro-free DOCX. |
+| Upload refused: "the maximum is 10.0 MB" (or the browser shows *413*) | Larger than `DOCUMENT_MAX_UPLOAD_MB` (Django) or 25 MB (Caddy). Compress the file or raise the limit in `.env` and run `docker compose up -d app`. |
+| Nobody can be chosen in "Assignee" | Only HR users who have signed in at least once appear. Sign in once as `hr.demo`. |
 
 ## Security notes
 
@@ -364,6 +419,11 @@ Trusted Root Certification Authorities → "Caddy Local Authority").
   Certificate verification is never disabled. Keycloak requires HTTPS for every request (`sslRequired=all`).
 - **No secrets in logs**: Caddy redacts cookies and authorization headers and strips OIDC codes, ID
   tokens and session parameters from logged URLs and redirects; Gunicorn logs paths without query strings.
+- **HR requests and documents (Phase 5)**: every rule enforced in a server-side service layer
+  (`apps/tickets/services.py`, `apps/documents/services.py`); other people's requests and forbidden
+  documents answer 404 and are audited; internal notes never reach employees; uploads validated by
+  content and size, stored under random names in a private volume with no URL, downloaded only through
+  an authorized view (`attachment`, `no-store`, sandboxing CSP); soft delete keeps an audit trail.
 - **Unchanged from Phase 3**: PKCE, issuer/audience checks, employee mapping, exact role sync, RBAC,
   audited sensitive access, POST + CSRF logout, database least privilege, read-only original data.
 - The local CA is for development/demonstration. A real deployment would use a public or
@@ -378,10 +438,9 @@ Trusted Root Certification Authorities → "Caddy Local Authority").
 | **2** | Django app: HR dashboard, directory, profiles, departments, design system, tests | ✅ Done |
 | **3** | Keycloak SSO (OIDC), roles, backend RBAC, salary access, audit foundation, administration | ✅ Done |
 | **4** | HTTPS/TLS via Caddy, secure cookies, proxy hardening, reduced exposure | ✅ Done |
-| 5 | HR ticketing: submit, assign, status workflow, comments, resolution | Next |
-| 6 | HR document repository with role-based access | Planned |
-| 7 | Jenkins CI/CD (test → build → deploy), Jenkins login via Keycloak (if practical) | Planned |
-| 8 | Hardening, documentation, demo script | Planned |
+| **5** | HR ticketing and HR document repository, extended audit logging | ✅ Done |
+| 6 | Jenkins CI/CD (test → build → deploy), Jenkins login via Keycloak (if practical) | Next |
+| 7 | Hardening (e.g. Content Security Policy, malware scanning of uploads), documentation, demo script | Planned |
 
 ## Data source and licence
 

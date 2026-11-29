@@ -1,0 +1,112 @@
+{% extends "core/base.html" %}
+{% load bp_tags %}
+{% block title %}{{ ticket.reference }}{% endblock %}
+
+{% block header %}
+<div class="page-header">
+  <div>
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><ol><li><a href="{% url 'dashboard:index' %}">Home</a></li>
+      {% if nav_item == "manage_tickets" %}<li><a href="{% url 'tickets:manage' %}">Ticket management</a></li>{% else %}<li><a href="{% url 'tickets:my_list' %}">My HR requests</a></li>{% endif %}
+      <li aria-current="page">{{ ticket.reference }}</li></ol></nav>
+    <h1 class="page-title">{{ ticket.subject }}</h1>
+    <p class="page-subtitle">{{ ticket.reference }} · {{ ticket.get_category_display }} · submitted {{ ticket.created_at|date:"d M Y H:i" }}</p>
+  </div>
+  <div class="page-actions">{% include "tickets/partials/status_badge.html" %}</div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="grid grid--profile">
+  <div class="stack">
+    <section class="card" aria-labelledby="conv-title">
+      <div class="card__header"><h2 class="card__title" id="conv-title">Conversation</h2></div>
+      <div class="card__body">
+        <ol class="thread">
+          <li class="msg msg--requester">
+            <div class="msg__head"><span class="avatar" aria-hidden="true">{{ ticket.requester.first_name|slice:":1" }}{{ ticket.requester.last_name|slice:":1" }}</span>
+              <div><span class="msg__author">{{ ticket.requester.get_full_name|default:ticket.requester.username }}</span>
+                <span class="msg__meta">{{ ticket.created_at|date:"d M Y H:i" }} · original request</span></div></div>
+            <div class="msg__body">{{ ticket.description|linebreaksbr }}</div>
+          </li>
+          {% for comment in comments %}
+          <li class="msg{% if comment.is_internal %} msg--internal{% elif comment.author_id == ticket.requester_id %} msg--requester{% else %} msg--hr{% endif %}" {% if comment.is_internal %}data-internal-note{% endif %}>
+            <div class="msg__head"><span class="avatar" aria-hidden="true">{{ comment.author.first_name|slice:":1" }}{{ comment.author.last_name|slice:":1" }}</span>
+              <div><span class="msg__author">{{ comment.author.get_full_name|default:comment.author.username }}{% if comment.author_id != ticket.requester_id %} <span class="role-tag role-tag--hr">HR</span>{% endif %}</span>
+                <span class="msg__meta">{{ comment.created_at|date:"d M Y H:i" }}{% if comment.is_internal %} · {% icon 'lock' 11 %} Internal note, not visible to the employee{% endif %}</span></div></div>
+            <div class="msg__body">{{ comment.body|linebreaksbr }}</div>
+          </li>
+          {% endfor %}
+        </ol>
+      </div>
+      {% if is_manager or ticket.status != "resolved" %}
+      <div class="card__footer">
+        <form method="post" action="{% url 'tickets:comment' ticket.pk %}" class="form">
+          {% csrf_token %}
+          <div class="form-field">
+            <label for="id_body">{% if is_manager and not is_requester %}Reply to the employee or add a note{% else %}Add a message for HR{% endif %}</label>
+            <textarea id="id_body" name="body" rows="4" maxlength="5000" required></textarea>
+          </div>
+          <div class="form-actions">
+            {% if is_manager %}
+            <label class="checkbox"><input type="checkbox" name="internal" value="on"> Internal note (HR only, not visible to the employee)</label>
+            {% endif %}
+            <button class="btn btn--primary" type="submit">Send</button>
+          </div>
+        </form>
+      </div>
+      {% else %}
+      <div class="card__footer muted">This request is resolved. If you need more help, <a href="{% url 'tickets:new' %}">submit a new request</a>.</div>
+      {% endif %}
+    </section>
+  </div>
+
+  <div class="stack">
+    <section class="card" aria-labelledby="details-title">
+      <div class="card__header"><h2 class="card__title" id="details-title">Details</h2></div>
+      <div class="card__body">
+        <dl class="details details--single">
+          <div><dt>Status</dt><dd>{% include "tickets/partials/status_badge.html" %}</dd></div>
+          {% if is_manager %}<div><dt>Priority</dt><dd>{% include "tickets/partials/priority_badge.html" %}</dd></div>{% endif %}
+          <div><dt>Requested by</dt><dd>{{ ticket.requester.get_full_name|default:ticket.requester.username }}{% if is_manager and ticket.requester_emp_no %} · <a href="{% url 'directory:detail' ticket.requester_emp_no %}">#{{ ticket.requester_emp_no }}</a>{% endif %}</dd></div>
+          <div><dt>Handled by</dt><dd>{% if ticket.assignee %}{{ ticket.assignee.get_full_name|default:ticket.assignee.username }}{% else %}<span class="muted">Not yet assigned</span>{% endif %}</dd></div>
+          <div><dt>Last update</dt><dd>{{ ticket.updated_at|date:"d M Y H:i" }}</dd></div>
+          {% if ticket.resolved_at %}<div><dt>Resolved</dt><dd>{{ ticket.resolved_at|date:"d M Y H:i" }}</dd></div>{% endif %}
+        </dl>
+      </div>
+    </section>
+
+    {% if is_manager %}
+    <section class="card" aria-labelledby="manage-title" data-hr-controls>
+      <div class="card__header"><div><h2 class="card__title" id="manage-title">Manage request</h2><p class="card__subtitle">HR only</p></div></div>
+      <div class="card__body">
+        <form method="post" action="{% url 'tickets:update' ticket.pk %}" class="form">
+          {% csrf_token %}
+          {% for field in update_form %}
+          <div class="form-field">
+            <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+            <select id="{{ field.id_for_label }}" name="{{ field.html_name }}">
+              {% for value, label in field.field.choices %}<option value="{{ value }}"{% if field.value|stringformat:"s" == value|stringformat:"s" %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+          </div>
+          {% endfor %}
+          <button class="btn btn--primary btn--block" type="submit">Save changes</button>
+        </form>
+      </div>
+    </section>
+    {% endif %}
+
+    <section class="card" aria-labelledby="history-title">
+      <div class="card__header"><h2 class="card__title" id="history-title">History</h2></div>
+      <div class="card__body">
+        <ol class="timeline timeline--compact">
+          {% for event in events %}
+          <li data-kind="{{ event.kind }}"><span class="timeline__date">{{ event.created_at|date:"d M H:i" }}</span>
+            <span class="timeline__label">{{ event.get_kind_display }}{% if event.from_value or event.to_value %}: {% if event.from_value %}{{ event.from_value }} → {% endif %}{{ event.to_value }}{% endif %}
+              <span class="muted">· {{ event.actor_name|default:"system" }}</span></span></li>
+          {% endfor %}
+        </ol>
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}

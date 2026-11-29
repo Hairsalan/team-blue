@@ -1,0 +1,45 @@
+{% extends "core/base.html" %}
+{% load bp_tags %}
+{% block title %}Upload document{% endblock %}
+
+{% block header %}
+<div class="page-header">
+  <div>
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><ol><li><a href="{% url 'documents:manage' %}">Document management</a></li><li aria-current="page">Upload</li></ol></nav>
+    <h1 class="page-title">Upload document</h1>
+    <p class="page-subtitle">PDF or DOCX, at most {{ max_mb|floatformat:0 }} MB. Files are checked and stored privately.</p>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="grid grid--3-2 grid--top">
+  <section class="card">
+    <form method="post" enctype="multipart/form-data" class="form" novalidate>
+      {% csrf_token %}
+      <div class="form-field">
+        <label for="id_file">File</label>
+        <input id="id_file" type="file" name="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required>
+        <p class="form-help">PDF or DOCX (no macros), up to {{ max_mb|floatformat:0 }} MB.</p>
+        {% for error in form.file.errors %}<p class="form-error">{{ error }}</p>{% endfor %}
+      </div>
+      {% include "documents/partials/metadata_fields.html" %}
+      <div class="form-actions">
+        <button class="btn btn--primary" type="submit">{% icon 'upload' 16 %}Upload</button>
+        <a class="btn btn--ghost" href="{% url 'documents:manage' %}">Cancel</a>
+      </div>
+    </form>
+  </section>
+  <section class="card restricted">
+    <span class="restricted__icon" aria-hidden="true">{% icon 'shield' 18 %}</span>
+    <div>
+      <h2 class="restricted__title">How files are protected</h2>
+      <ul>
+        <li>The file type is checked by its content, not only its name.</li>
+        <li>Files get a random storage name in a private volume; there is no public link.</li>
+        <li>Every download is checked against the reader's role and recorded in the audit log.</li>
+      </ul>
+    </div>
+  </section>
+</div>
+{% endblock %}

@@ -1,0 +1,65 @@
+{% extends "core/base.html" %}
+{% load bp_tags %}
+{% block title %}Document management{% endblock %}
+
+{% block header %}
+<div class="page-header">
+  <div>
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><ol><li><a href="{% url 'dashboard:index' %}">Home</a></li><li aria-current="page">Document management</li></ol></nav>
+    <h1 class="page-title">Document management</h1>
+    <p class="page-subtitle">Upload, describe, share and remove HR documents. Removed documents can be restored.</p>
+  </div>
+  <div class="page-actions"><a class="btn btn--primary" href="{% url 'documents:upload' %}">{% icon 'upload' 16 %}Upload document</a></div>
+</div>
+{% endblock %}
+
+{% block content %}
+<section class="kpi-grid kpi-grid--3" aria-label="Document counts">
+  <a class="card kpi kpi--link" href="?visibility=all"><p class="kpi__label">Shared with all employees</p><p class="kpi__value">{{ counts.all }}</p></a>
+  <a class="card kpi kpi--link" href="?visibility=hr"><p class="kpi__label">HR only</p><p class="kpi__value">{{ counts.hr }}</p></a>
+  <a class="card kpi kpi--link" href="?state=deleted"><p class="kpi__label">Removed (restorable)</p><p class="kpi__value">{{ counts.removed }}</p></a>
+</section>
+
+<section class="card">
+  <form class="filters" method="get" data-autosubmit role="search" aria-label="Filter documents">
+    <div class="field field--grow"><label for="id_q">Search</label>
+      <input id="id_q" type="search" name="q" value="{{ filters.q|default:'' }}" maxlength="100" placeholder="Title, description or file name"></div>
+    {% for field in form %}{% if field.name != "q" %}
+    <div class="field"><label for="{{ field.id_for_label }}">{{ field.name|capfirst }}</label>
+      <select id="{{ field.id_for_label }}" name="{{ field.html_name }}">{% for value, label in field.field.choices %}<option value="{{ value }}"{% if field.value|default_if_none:"" == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    {% endif %}{% endfor %}
+    <div class="filters__actions"><button class="btn btn--primary" type="submit">{% icon 'search' 16 %}Filter</button></div>
+  </form>
+
+  {% if documents %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th scope="col">Document</th><th scope="col" class="hide-sm">Category</th><th scope="col">Visibility</th><th scope="col" class="hide-sm num">Size</th><th scope="col" class="hide-sm">{% if showing_deleted %}Removed{% else %}Updated{% endif %}</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+      <tbody>
+        {% for document in documents %}
+        <tr>
+          <td><a class="person__name" href="{% if document.is_deleted %}{% url 'documents:edit' document.pk %}{% else %}{% url 'documents:detail' document.pk %}{% endif %}">{{ document.title }}</a>
+            <div class="person__meta">{{ document.original_filename }}</div></td>
+          <td class="hide-sm">{{ document.get_category_display }}</td>
+          <td>{% if document.is_hr_only %}<span class="badge badge--warn">{% icon 'lock' 11 %}HR only</span>{% else %}<span class="badge badge--good">All employees</span>{% endif %}</td>
+          <td class="hide-sm num">{{ document.size_bytes|filesizeformat }}</td>
+          <td class="hide-sm nowrap">{% if showing_deleted %}{{ document.deleted_at|date:"d M Y H:i" }}{% else %}{{ document.updated_at|date:"d M Y" }}{% endif %}</td>
+          <td class="nowrap">
+            {% if showing_deleted %}
+            <form method="post" action="{% url 'documents:restore' document.pk %}">{% csrf_token %}<button class="btn btn--secondary btn--sm" type="submit">Restore</button></form>
+            {% else %}
+            <a class="btn btn--ghost btn--sm" href="{% url 'documents:edit' document.pk %}">Edit</a>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "core/partials/pagination.html" %}
+  {% else %}
+  <div class="empty divider-top"><p class="empty__title">{% if showing_deleted %}No removed documents{% else %}No documents yet{% endif %}</p>
+    {% if not showing_deleted %}<p><a href="{% url 'documents:upload' %}">Upload the first document</a>.</p>{% endif %}</div>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,66 @@
+{% extends "core/base.html" %}
+{% load bp_tags %}
+{% block title %}Ticket management{% endblock %}
+
+{% block header %}
+<div class="page-header">
+  <div>
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><ol><li><a href="{% url 'dashboard:index' %}">Home</a></li><li aria-current="page">Ticket management</li></ol></nav>
+    <h1 class="page-title">Ticket management</h1>
+    <p class="page-subtitle">All employee HR requests. Assign, prioritise, respond and resolve.</p>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<section class="kpi-grid kpi-grid--5" aria-label="Ticket counts">
+  <a class="card kpi kpi--link" href="?status=open"><p class="kpi__label">Open</p><p class="kpi__value">{{ counts.open }}</p></a>
+  <a class="card kpi kpi--link" href="?status=in_progress"><p class="kpi__label">In progress</p><p class="kpi__value">{{ counts.in_progress }}</p></a>
+  <a class="card kpi kpi--link" href="?status=waiting"><p class="kpi__label">Waiting for employee</p><p class="kpi__value">{{ counts.waiting }}</p></a>
+  <a class="card kpi kpi--link" href="?assignee=none"><p class="kpi__label">Unassigned (active)</p><p class="kpi__value">{{ counts.unassigned }}</p></a>
+  <a class="card kpi kpi--link" href="?status=resolved"><p class="kpi__label">Resolved</p><p class="kpi__value">{{ counts.resolved }}</p></a>
+</section>
+
+<section class="card">
+  <form class="filters" method="get" data-autosubmit role="search" aria-label="Filter tickets">
+    <div class="field field--grow">
+      <label for="id_q">Search</label>
+      <input id="id_q" type="search" name="q" value="{{ filters.q|default:'' }}" maxlength="100" placeholder="Subject, text, employee, HR-000123">
+    </div>
+    {% for field in form %}{% if field.name != "q" %}
+    <div class="field">
+      <label for="{{ field.id_for_label }}">{{ field.name|capfirst }}</label>
+      <select id="{{ field.id_for_label }}" name="{{ field.html_name }}">
+        {% for value, label in field.field.choices %}<option value="{{ value }}"{% if field.value|default_if_none:""|stringformat:"s" == value|stringformat:"s" %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    {% endif %}{% endfor %}
+    <div class="filters__actions"><button class="btn btn--primary" type="submit">{% icon 'search' 16 %}Filter</button>
+      <a class="btn btn--ghost" href="{% url 'tickets:manage' %}">Reset</a></div>
+  </form>
+
+  {% if tickets %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th scope="col">Request</th><th scope="col">Employee</th><th scope="col" class="hide-sm">Category</th><th scope="col">Priority</th><th scope="col">Status</th><th scope="col" class="hide-sm">Assigned to</th><th scope="col" class="hide-sm">Updated</th></tr></thead>
+      <tbody>
+        {% for ticket in tickets %}
+        <tr>
+          <td><a class="person__name" href="{% url 'tickets:detail' ticket.pk %}">{{ ticket.subject|truncatechars:60 }}</a><div class="person__meta">{{ ticket.reference }}</div></td>
+          <td>{{ ticket.requester.get_full_name|default:ticket.requester.username }}<div class="person__meta">{% if ticket.requester_emp_no %}#{{ ticket.requester_emp_no }}{% endif %}</div></td>
+          <td class="hide-sm">{{ ticket.get_category_display }}</td>
+          <td>{% include "tickets/partials/priority_badge.html" %}</td>
+          <td>{% include "tickets/partials/status_badge.html" %}</td>
+          <td class="hide-sm">{% if ticket.assignee %}{{ ticket.assignee.get_full_name|default:ticket.assignee.username }}{% else %}<span class="muted">Unassigned</span>{% endif %}</td>
+          <td class="hide-sm nowrap">{{ ticket.updated_at|date:"d M Y H:i" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "core/partials/pagination.html" %}
+  {% else %}
+  <div class="empty divider-top"><p class="empty__title">No tickets match these filters</p><p><a href="{% url 'tickets:manage' %}">Show active tickets</a></p></div>
+  {% endif %}
+</section>
+{% endblock %}

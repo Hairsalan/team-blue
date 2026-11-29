@@ -30,18 +30,22 @@ ROLE_PERMISSIONS = {
     Role.EMPLOYEE: _DIRECTORY + [
         "accounts.view_own_salary",           # own salary history only
         "accounts.view_own_sensitive_data",   # own date of birth and gender only
+        "tickets.submit_ticket",              # submit and follow OWN HR requests
+        "documents.view_general_documents",   # documents shared with all employees
     ],
     Role.HR: _DIRECTORY + [
         "hr.view_salary_history",             # every employee's salary history
         "hr.view_sensitive_employee_data",    # every employee's date of birth and gender
         "accounts.view_hr_dashboard",
+        "tickets.manage_tickets",             # every HR request: assign, status, respond, internal notes
+        "documents.manage_documents",         # upload/edit/remove; includes HR-only documents
     ],
     Role.ADMIN: _DIRECTORY + [
         "accounts.view_hr_dashboard",         # aggregate statistics only
         "accounts.manage_user_access",        # administration area
         "audit.view_auditevent",              # audit log
-        # Deliberately NO salary or sensitive-data permission. An administrator
-        # sees salaries only if Keycloak also assigns them the "hr" role.
+        # Deliberately NO salary, sensitive-data, ticket or document permission.
+        # An administrator gets them only if Keycloak also assigns the "hr" role.
     ],
 }
 

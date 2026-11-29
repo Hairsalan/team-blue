@@ -66,6 +66,11 @@ STORAGES = {
 
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]  # speed only; test data
 
+# Uploaded test documents go to a throw-away directory, never the real volume.
+import tempfile  # noqa: E402
+
+DOCUMENT_STORAGE_ROOT = tempfile.mkdtemp(prefix="bp-test-documents-")
+
 # Tests never contact Keycloak: token, key and userinfo calls are simulated.
 # Unroutable ".test" host names make any accidental network call fail loudly.
 KEYCLOAK_PUBLIC_URL = "https://keycloak.invalid.test"

@@ -18,6 +18,8 @@ class AuditEvent(models.Model):
         AUTHENTICATION = "auth", "Authentication"
         SENSITIVE_DATA = "sensitive", "Sensitive data"
         ADMINISTRATION = "admin", "Administration"
+        TICKETS = "ticket", "HR requests"
+        DOCUMENTS = "document", "Documents"
 
     class Outcome(models.TextChoices):
         SUCCESS = "success", "Success"

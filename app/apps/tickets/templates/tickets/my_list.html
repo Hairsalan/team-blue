@@ -1,0 +1,43 @@
+{% extends "core/base.html" %}
+{% load bp_tags %}
+{% block title %}My HR requests{% endblock %}
+
+{% block header %}
+<div class="page-header">
+  <div>
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><ol><li><a href="{% url 'dashboard:index' %}">Home</a></li><li aria-current="page">My HR requests</li></ol></nav>
+    <h1 class="page-title">My HR requests</h1>
+    <p class="page-subtitle">Ask HR about pay, benefits, leave or anything else. Only you and HR staff can see your requests.</p>
+  </div>
+  <div class="page-actions"><a class="btn btn--primary" href="{% url 'tickets:new' %}">{% icon 'plus' 16 %}New request</a></div>
+</div>
+{% endblock %}
+
+{% block content %}
+<section class="card">
+  {% if tickets %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th scope="col">Request</th><th scope="col" class="hide-sm">Category</th><th scope="col">Status</th><th scope="col" class="hide-sm">Handled by</th><th scope="col">Last update</th></tr></thead>
+      <tbody>
+        {% for ticket in tickets %}
+        <tr>
+          <td><a class="person__name" href="{% url 'tickets:detail' ticket.pk %}">{{ ticket.subject }}</a>
+            <div class="person__meta">{{ ticket.reference }} · {{ ticket.n_comments }} message{{ ticket.n_comments|pluralize }}</div></td>
+          <td class="hide-sm">{{ ticket.get_category_display }}</td>
+          <td>{% include "tickets/partials/status_badge.html" %}</td>
+          <td class="hide-sm">{% if ticket.assignee %}{{ ticket.assignee.get_full_name|default:ticket.assignee.username }}{% else %}<span class="muted">Not yet assigned</span>{% endif %}</td>
+          <td class="nowrap">{{ ticket.updated_at|date:"d M Y H:i" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty">
+    <p class="empty__title">You have no HR requests yet</p>
+    <p>Questions about salary, benefits, leave or your personal data? <a href="{% url 'tickets:new' %}">Submit a request</a>.</p>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

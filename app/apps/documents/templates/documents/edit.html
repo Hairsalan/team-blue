@@ -1,0 +1,40 @@
+{% extends "core/base.html" %}
+{% load bp_tags %}
+{% block title %}Edit {{ document.title }}{% endblock %}
+
+{% block header %}
+<div class="page-header">
+  <div>
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><ol><li><a href="{% url 'documents:manage' %}">Document management</a></li><li aria-current="page">Edit</li></ol></nav>
+    <h1 class="page-title">Edit document details</h1>
+    <p class="page-subtitle">{{ document.original_filename }} {% include "documents/partials/doc_badges.html" %}</p>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="grid grid--3-2 grid--top">
+  <section class="card">
+    <form method="post" class="form" novalidate>
+      {% csrf_token %}
+      {% include "documents/partials/metadata_fields.html" %}
+      <div class="form-actions">
+        <button class="btn btn--primary" type="submit">Save details</button>
+        <a class="btn btn--ghost" href="{% if document.is_deleted %}{% url 'documents:manage' %}?state=deleted{% else %}{% url 'documents:detail' document.pk %}{% endif %}">Cancel</a>
+      </div>
+    </form>
+  </section>
+  <section class="card" aria-labelledby="remove-title">
+    <div class="card__header"><h2 class="card__title" id="remove-title">{% if document.is_deleted %}Restore{% else %}Remove{% endif %} document</h2></div>
+    <div class="card__body">
+      {% if document.is_deleted %}
+      <p class="muted">Removed {{ document.deleted_at|date:"d M Y H:i" }}. Restoring makes it available again with its current visibility.</p>
+      <form method="post" action="{% url 'documents:restore' document.pk %}">{% csrf_token %}<button class="btn btn--secondary" type="submit">Restore document</button></form>
+      {% else %}
+      <p class="muted">Removing hides the document from everyone and stops downloads. The file is kept in private storage and the document can be restored.</p>
+      <form method="post" action="{% url 'documents:remove' document.pk %}" data-confirm="Remove “{{ document.title }}”? Employees will no longer be able to see or download it.">{% csrf_token %}<button class="btn btn--danger" type="submit">Remove document</button></form>
+      {% endif %}
+    </div>
+  </section>
+</div>
+{% endblock %}

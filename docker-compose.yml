@@ -184,9 +184,13 @@ services:
       OIDC_CA_BUNDLE: /etc/blueportal/certs/blueportal-local-ca.crt
       OIDC_RP_CLIENT_ID: blueportal-web
       BLUEPORTAL_OIDC_CLIENT_SECRET: ${BLUEPORTAL_OIDC_CLIENT_SECRET:?Set BLUEPORTAL_OIDC_CLIENT_SECRET in .env}
+      # HR document repository (Phase 5): upload size limit in MB.
+      DOCUMENT_MAX_UPLOAD_MB: ${DOCUMENT_MAX_UPLOAD_MB:-10}
       # Root, test-user, Keycloak-admin and demo passwords are deliberately NOT given to the app.
     # No host port: browsers reach the app only through Caddy (HTTPS).
     volumes:
+      # Private HR document files: mounted ONLY here, never served by Caddy or by URL.
+      - document_data:/var/lib/blueportal/documents
       # Realm file, read-only: lets "manage.py verify_identity_mappings" check demo mappings.
       - ./keycloak/realm:/opt/blueportal/keycloak:ro
       # Public root certificate of Caddy's local CA (no private keys), read-only.
@@ -224,3 +228,4 @@ volumes:
   mysql_data:
   caddy_data:
   caddy_config:
+  document_data:      # HR document files (Phase 5); metadata is in MySQL "blueportal"

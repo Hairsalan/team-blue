@@ -1,0 +1,50 @@
+{% extends "core/base.html" %}
+{% load bp_tags humanize %}
+{% block title %}Document repository{% endblock %}
+
+{% block header %}
+<div class="page-header">
+  <div>
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><ol><li><a href="{% url 'dashboard:index' %}">Home</a></li><li aria-current="page">Document repository</li></ol></nav>
+    <h1 class="page-title">Document repository</h1>
+    <p class="page-subtitle">{% if is_manager %}All HR documents, including HR-only ones.{% else %}Policies, handbooks and forms shared with all employees.{% endif %}</p>
+  </div>
+  {% if is_manager %}<div class="page-actions"><a class="btn btn--primary" href="{% url 'documents:upload' %}">{% icon 'upload' 16 %}Upload document</a></div>{% endif %}
+</div>
+{% endblock %}
+
+{% block content %}
+<section class="card">
+  <form class="filters" method="get" data-autosubmit role="search" aria-label="Search documents">
+    <div class="field field--grow"><label for="id_q">Search</label>
+      <input id="id_q" type="search" name="q" value="{{ filters.q|default:'' }}" maxlength="100" placeholder="Title, description or file name"></div>
+    <div class="field"><label for="id_category">Category</label>
+      <select id="id_category" name="category">{% for value, label in form.fields.category.choices %}<option value="{{ value }}"{% if filters.category == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    {% if is_manager %}
+    <div class="field"><label for="id_visibility">Visibility</label>
+      <select id="id_visibility" name="visibility">{% for value, label in form.fields.visibility.choices %}<option value="{{ value }}"{% if filters.visibility == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    {% endif %}
+    <div class="filters__actions"><button class="btn btn--primary" type="submit">{% icon 'search' 16 %}Search</button></div>
+  </form>
+
+  {% if documents %}
+  <ul class="doc-list">
+    {% for document in documents %}
+    <li class="doc-row">
+      <span class="doc-row__icon" aria-hidden="true">{% icon 'file' 20 %}</span>
+      <div class="doc-row__main">
+        <a class="person__name" href="{% url 'documents:detail' document.pk %}">{{ document.title }}</a>
+        {% include "documents/partials/doc_badges.html" %}
+        <div class="person__meta">{{ document.get_category_display }} · {{ document.size_bytes|filesizeformat }} · updated {{ document.updated_at|date:"d M Y" }}</div>
+        {% if document.description %}<p class="doc-row__desc">{{ document.description|truncatechars:160 }}</p>{% endif %}
+      </div>
+      <a class="btn btn--secondary btn--sm" href="{% url 'documents:download' document.pk %}" aria-label="Download {{ document.title }}">{% icon 'download' 14 %}Download</a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% include "core/partials/pagination.html" %}
+  {% else %}
+  <div class="empty divider-top"><p class="empty__title">No documents found</p><p>Try another search term or category.</p></div>
+  {% endif %}
+</section>
+{% endblock %}

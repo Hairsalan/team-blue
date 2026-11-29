@@ -1,0 +1,26 @@
+{% if form.non_field_errors %}<div class="flash flash--error">{{ form.non_field_errors|join:" " }}</div>{% endif %}
+<div class="form-field">
+  <label for="id_title">Title</label>
+  <input id="id_title" type="text" name="title" maxlength="200" required value="{{ form.title.value|default:'' }}">
+  {% for error in form.title.errors %}<p class="form-error">{{ error }}</p>{% endfor %}
+</div>
+<div class="form-field">
+  <label for="id_description">Description <span class="muted">(optional)</span></label>
+  <textarea id="id_description" name="description" rows="4" maxlength="2000">{{ form.description.value|default:'' }}</textarea>
+  {% for error in form.description.errors %}<p class="form-error">{{ error }}</p>{% endfor %}
+</div>
+<div class="form-field">
+  <label for="id_category">Category</label>
+  <select id="id_category" name="category" required>
+    {% for value, label in form.fields.category.choices %}<option value="{{ value }}"{% if form.category.value == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select>
+  {% for error in form.category.errors %}<p class="form-error">{{ error }}</p>{% endfor %}
+</div>
+<fieldset class="form-field">
+  <legend>Who may see it</legend>
+  {% for value, label in form.fields.visibility.choices %}
+  <label class="radio-card"><input type="radio" name="visibility" value="{{ value }}"{% if form.visibility.value == value %} checked{% endif %}>
+    <span><strong>{{ label }}</strong><br><span class="muted small">{% if value == "all" %}Every employee can find and download it.{% else %}Only HR staff. Employees and administrators without the HR role cannot see it.{% endif %}</span></span></label>
+  {% endfor %}
+  {% for error in form.visibility.errors %}<p class="form-error">{{ error }}</p>{% endfor %}
+</fieldset>

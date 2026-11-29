@@ -36,6 +36,24 @@
       {% if perms.hr.view_department %}
       <a class="nav__link{% if nav == 'departments' %} is-active{% endif %}" href="{% url 'departments:list' %}"{% if nav == 'departments' %} aria-current="page"{% endif %}>{% icon 'building' %}<span>Departments</span></a>
       {% endif %}
+      {% if perms.tickets.submit_ticket or perms.documents.view_general_documents or perms.documents.manage_documents %}
+      <p class="nav__section">HR services</p>
+      {% if perms.tickets.submit_ticket %}
+      <a class="nav__link{% if nav_item == 'my_tickets' %} is-active{% endif %}" href="{% url 'tickets:my_list' %}"{% if nav_item == 'my_tickets' %} aria-current="page"{% endif %}>{% icon 'inbox' %}<span>My HR requests</span></a>
+      {% endif %}
+      {% if perms.documents.view_general_documents or perms.documents.manage_documents %}
+      <a class="nav__link{% if nav_item == 'documents' %} is-active{% endif %}" href="{% url 'documents:repository' %}"{% if nav_item == 'documents' %} aria-current="page"{% endif %}>{% icon 'folder' %}<span>Document repository</span></a>
+      {% endif %}
+      {% endif %}
+      {% if perms.tickets.manage_tickets or perms.documents.manage_documents %}
+      <p class="nav__section">HR management</p>
+      {% if perms.tickets.manage_tickets %}
+      <a class="nav__link{% if nav_item == 'manage_tickets' %} is-active{% endif %}" href="{% url 'tickets:manage' %}"{% if nav_item == 'manage_tickets' %} aria-current="page"{% endif %}>{% icon 'list' %}<span>Ticket management</span></a>
+      {% endif %}
+      {% if perms.documents.manage_documents %}
+      <a class="nav__link{% if nav_item == 'manage_documents' %} is-active{% endif %}" href="{% url 'documents:manage' %}"{% if nav_item == 'manage_documents' %} aria-current="page"{% endif %}>{% icon 'upload' %}<span>Document management</span></a>
+      {% endif %}
+      {% endif %}
       {% if perms.accounts.manage_user_access %}
       <p class="nav__section">Administration</p>
       <a class="nav__link{% if nav == 'administration' %} is-active{% endif %}" href="{% url 'administration:overview' %}"{% if nav == 'administration' %} aria-current="page"{% endif %}>{% icon 'shield' %}<span>Administration</span></a>

@@ -27,7 +27,7 @@ Why a modular monolith and not microservices:
                         │        │  names resolve to Caddy in-network     │   └──── via Caddy, CA-verified │
                         │        │                                        ▼                                │
                         │        │                       MySQL 8.4: employees (read-only) · blueportal · keycloak
-                        │   Jenkins ──(Keycloak SSO, target)──► builds & deploys the stack   (Phase 7)      │
+                        │   Jenkins ──(Keycloak SSO, target)──► builds & deploys the stack   (Phase 6)      │
                         └──────────────────────────────────────────────────────────────────────────────────┘
  GitHub (Hairsalan/team-blue) ──polled by──► Jenkins
 ```
@@ -57,8 +57,8 @@ app/
     ├── accounts/        ✅ Keycloak OIDC sign-in/out, role → group sync, emp_no mapping, authorization rules
     ├── audit/           ✅ append-only audit log (sign-ins, sensitive-data access, access changes)
     ├── administration/  ✅ administrator area: user access, live permission matrix, audit log viewer
-    ├── tickets/         Phase 5: HR support tickets
-    └── documents/       Phase 6: HR document repository
+    ├── tickets/         ✅ HR requests: submission, assignment, status workflow, conversation, internal notes, history
+    └── documents/       ✅ HR document repository: validated uploads, private storage, authorized downloads, soft delete
 ```
 
 | Module | Responsibility | Key files |
@@ -71,6 +71,8 @@ app/
 | `accounts` | OIDC backend (token/identity checks, employee mapping, role sync), sign-in/out views, role definitions and the role → permission matrix, object-level authorization rules for sensitive data, `verify_identity_mappings` command | `backends.py`, `roles.py`, `authorization.py`, `services.py`, `views.py` |
 | `audit` | `AuditEvent` model (insert-only) and `record()` service used by every module | `models.py`, `services.py` |
 | `administration` | Administrator pages: accounts with roles and mappings, enable/disable access, live permission matrix, audit log | `views.py` |
+| `tickets` | HR requests: `Ticket`, `TicketComment` (with `is_internal`), append-only `TicketEvent` history; a service layer that is the only writer (permission checks + history + audit in one transaction); employee and HR views | `models.py`, `services.py`, `views.py`, `forms.py` |
+| `documents` | HR document repository: `Document` metadata, content/size validation, private storage with random names, authorized streaming downloads, soft delete/restore; service layer as the only reader/writer | `models.py`, `validation.py`, `storage.py`, `services.py`, `views.py` |
 
 **Dependency rules**
 
@@ -200,8 +202,10 @@ Keycloak realm roles map 1:1 to Django groups (`BluePortal Employee`, `BluePorta
 | HR dashboard, aggregate statistics (`accounts.view_hr_dashboard`) | ❌ | ✅ | ✅ |
 | Administration: user access (`accounts.manage_user_access`) | ❌ | ❌ | ✅ |
 | Audit log (`audit.view_auditevent`) | ❌ | ❌ | ✅ |
-| *Phase 5*: submit/view own HR requests · manage all requests | own | all | – |
-| *Phase 6*: view shared documents · manage HR documents | view | manage | – |
+| Submit and follow own HR requests (`tickets.submit_ticket`) | ✅ | – | ❌ |
+| All HR requests: assign, status, priority, respond, internal notes (`tickets.manage_tickets`) | ❌ | ✅ | ❌ |
+| Documents shared with all employees (`documents.view_general_documents`) | ✅ | – | ❌ |
+| All documents incl. HR-only; upload, edit, remove, restore (`documents.manage_documents`) | ❌ | ✅ | ❌ |
 
 Roles are additive. An Administrator gets salary access **only** if Keycloak also assigns `hr`.
 HR staff normally also hold `employee`.
@@ -243,6 +247,8 @@ deletes. Administrators read it at `/administration/audit/`.
 | Authentication | sign-in, sign-out, refused sign-in (with reason), session ended by a failed refresh, account re-linked |
 | Sensitive data | salary history / date of birth / gender viewed (with the basis: `hr_role` or `own_record`), salary access denied |
 | Administration | access enabled/disabled, refused self-change, role changes and employee-number changes detected at sign-in |
+| HR requests (Phase 5) | `ticket.create`, `ticket.assign`, `ticket.status_change`, `ticket.priority_change`, `ticket.employee_comment`, `ticket.hr_response`, `ticket.internal_note`, refused `ticket.view` (ticket id, reference, requester's employee number, from/to values; message length but **never the text**) |
+| Documents (Phase 5) | `document.upload` (incl. refused uploads with reason), `document.download`, `document.update` (changed fields), `document.delete`, `document.restore`, refused `document.view`/`document.download` (id, title, visibility, file type, size, SHA-256; **never contents**) |
 
 Sensitive-data events are **fail-closed**: if the event cannot be stored, the data is not shown.
 Phases 5–6 add ticket and document events to the same table; a later phase can add retention and export.
@@ -314,6 +320,7 @@ same-origin `Origin`/`Referer`.
 | Django `app:8000` | no | private Docker network (Caddy) |
 | Keycloak `keycloak:8080` (HTTP), `:9000` (health) | no | private Docker network (Caddy; healthcheck inside the container) |
 | MySQL `mysql:3306` | no (optional `compose.db-port.yml` → `127.0.0.1` only) | app, Keycloak, tests over the private network |
+| HR document files (`document_data` volume) | no, and no URL maps to it | only the app container, through the authorized download view |
 
 **Logs.** Caddy's access log redacts `Cookie`, `Set-Cookie` and `Authorization` values (Caddy default)
 and filters OIDC secrets out of logged URLs and redirects: `code`, `id_token_hint`, `session_state`,
@@ -325,7 +332,47 @@ Inside the private network, Caddy → app/Keycloak traffic is plain HTTP on a si
 (standard TLS termination); Keycloak → MySQL uses TLS. Database isolation and every Phase 1–3 control
 are unchanged.
 
-## 5. CI/CD (Phase 7)
+### 4.8 HR requests and document repository (Phase 5)
+
+**HR request lifecycle.**
+
+```
+ Employee: New request ──► OPEN ──► IN PROGRESS ──► WAITING FOR EMPLOYEE ──► RESOLVED
+            (category,        ▲   HR: assign to HR staff, set priority,   │      (employee can no
+             subject, text)   │   reply, internal note (HR only)          │       longer reply; HR
+                              └────────── employee replies ◄──────────────┘       can reopen)
+```
+
+Only HR changes status, priority and assignee (any status → any status, so HR can also reopen).
+Assignees must be active users holding `tickets.manage_tickets`. Each change writes a `TicketEvent`
+(who, when, from → to) and an `AuditEvent` in the same transaction. Employees see their own requests
+only, without internal notes, priority or internal-note history entries; anything else is a 404 and an
+audited denial. Requests reference the requester's employee number (`requester_emp_no`) as a snapshot;
+no foreign key crosses into the read-only `employees` database.
+
+**Document storage and download path.**
+
+```
+ HR upload ─► Django form ─► validation.py ─────────────► storage.py ───────────► Docker volume document_data
+ (≤25 MB at Caddy)          extension ∈ {pdf, docx}       name = <uuid4 hex>.<ext>   /var/lib/blueportal/documents
+                            content: %PDF- header or      mode 0640, app user only   (mounted ONLY into the app)
+                            DOCX zip w/o macros/zip bomb
+                            size ≤ DOCUMENT_MAX_UPLOAD_MB  metadata + SHA-256 ─────► MySQL blueportal.documents_document
+
+ Download: /documents/<id>/download/ ─► services.download_response(): sign-in + role + visibility + not removed
+           ─► safe_path(): name must match ^[0-9a-f]{32}\.(pdf|docx)$ and stay inside the storage root
+           ─► FileResponse: attachment, original (sanitised) file name, Cache-Control: private, no-store,
+              Content-Security-Policy: default-src 'none'; sandbox  ─► audit document.download
+```
+
+No URL maps to the storage directory (no `MEDIA_URL`, not under `STATIC_ROOT`, Caddy only proxies
+to Django), so guessing a stored name gives 404. User-supplied file names never touch the file system;
+they are kept only as the download name. Removal is a soft delete (`is_deleted`, `deleted_at`,
+`deleted_by`): the document disappears for everyone and downloads stop, but the file and the audit
+trail remain, and HR can restore it. Not yet included (later hardening): antivirus scanning of uploads
+and file replacement/versioning.
+
+## 5. CI/CD (Phase 6)
 
 - `Jenkinsfile` in the repository. Stages: checkout → lint → unit/integration tests
   (`docker compose run --rm tests`, already working in Phase 2) → build Docker image → deploy with Docker Compose.

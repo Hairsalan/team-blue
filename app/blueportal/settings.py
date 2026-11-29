@@ -68,6 +68,8 @@ INSTALLED_APPS = [
     "apps.dashboard",
     "apps.directory",
     "apps.departments",
+    "apps.tickets",
+    "apps.documents",
     "apps.administration",
 ]
 
@@ -197,6 +199,21 @@ CACHES = {
 HR_STATS_CACHE_SECONDS = int(env("HR_STATS_CACHE_SECONDS", str(24 * 3600)))
 
 DIRECTORY_PAGE_SIZES = (25, 50, 100)
+
+
+# ---------------------------------------------------------------------------
+# HR document repository (Phase 5)
+#
+# Files live in a private Docker volume mounted only into the app container.
+# There is deliberately no MEDIA_URL route: the only way to read a file is the
+# permission-checked download view. Metadata is stored in "blueportal".
+# ---------------------------------------------------------------------------
+DOCUMENT_STORAGE_ROOT = env("DOCUMENT_STORAGE_ROOT", "/var/lib/blueportal/documents")
+DOCUMENT_MAX_UPLOAD_BYTES = int(float(env("DOCUMENT_MAX_UPLOAD_MB", "10")) * 1024 * 1024)
+FILE_UPLOAD_MAX_MEMORY_SIZE = 2_621_440          # larger uploads are buffered in a temporary file
+FILE_UPLOAD_PERMISSIONS = 0o640
+FILE_UPLOAD_DIRECTORY_PERMISSIONS = 0o750
+DATA_UPLOAD_MAX_NUMBER_FILES = 1                 # one document per upload request
 
 
 # ---------------------------------------------------------------------------

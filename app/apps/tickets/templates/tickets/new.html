@@ -1,0 +1,54 @@
+{% extends "core/base.html" %}
+{% load bp_tags %}
+{% block title %}New HR request{% endblock %}
+
+{% block header %}
+<div class="page-header">
+  <div>
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><ol><li><a href="{% url 'dashboard:index' %}">Home</a></li><li><a href="{% url 'tickets:my_list' %}">My HR requests</a></li><li aria-current="page">New request</li></ol></nav>
+    <h1 class="page-title">New HR request</h1>
+    <p class="page-subtitle">HR usually responds within two working days. You will see the reply on the request page.</p>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="grid grid--3-2 grid--top">
+  <section class="card">
+    <form method="post" class="form" novalidate>
+      {% csrf_token %}
+      {% if form.non_field_errors %}<div class="flash flash--error">{{ form.non_field_errors|join:" " }}</div>{% endif %}
+      <div class="form-field">
+        <label for="id_category">Category</label>
+        <select id="id_category" name="category" required>
+          {% for value, label in form.fields.category.choices %}<option value="{{ value }}"{% if form.category.value == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+        {% for error in form.category.errors %}<p class="form-error">{{ error }}</p>{% endfor %}
+      </div>
+      <div class="form-field">
+        <label for="id_subject">Subject</label>
+        <input id="id_subject" type="text" name="subject" maxlength="150" required value="{{ form.subject.value|default:'' }}" placeholder="e.g. Question about my June payslip">
+        {% for error in form.subject.errors %}<p class="form-error">{{ error }}</p>{% endfor %}
+      </div>
+      <div class="form-field">
+        <label for="id_description">Description</label>
+        <textarea id="id_description" name="description" rows="8" maxlength="5000" required placeholder="Describe your request. Do not include passwords or bank details.">{{ form.description.value|default:'' }}</textarea>
+        <p class="form-help">At most 5,000 characters.</p>
+        {% for error in form.description.errors %}<p class="form-error">{{ error }}</p>{% endfor %}
+      </div>
+      <div class="form-actions">
+        <button class="btn btn--primary" type="submit">Submit request</button>
+        <a class="btn btn--ghost" href="{% url 'tickets:my_list' %}">Cancel</a>
+      </div>
+    </form>
+  </section>
+  <section class="card restricted">
+    <span class="restricted__icon" aria-hidden="true">{% icon 'lock' 18 %}</span>
+    <div>
+      <h2 class="restricted__title">Who sees your request</h2>
+      <p>Only you and HR staff. HR may add internal notes while handling it. Every action on the request is
+        recorded with a timestamp.</p>
+    </div>
+  </section>
+</div>
+{% endblock %}
