@@ -1,10 +1,15 @@
 """
-End-to-end single sign-on check against the RUNNING BluePortal stack.
+End-to-end check of the RUNNING BluePortal stack over HTTPS.
 
 Behaves like a browser: follows the real redirects to Keycloak, submits the
 Keycloak login form, returns through /oidc/callback/, checks what each role
 may and may not see, then signs out (BluePortal + Keycloak) and confirms the
-single sign-on session is really gone.
+single sign-on session is really gone. It also checks the transport security
+added in Phase 4: certificates, HTTP->HTTPS redirects, HSTS, secure cookies,
+and that the internal ports are closed.
+
+TLS verification is always ON: the certificate chain and host name are
+verified against Caddy's exported local root CA (certs/blueportal-local-ca.crt).
 
 Uses only the Python standard library (nothing to install). Demo passwords
 are read from .env and never printed.
@@ -13,7 +18,9 @@ are read from .env and never printed.
 """
 
 import http.cookiejar
-import re
+import json
+import socket
+import ssl
 import sys
 import urllib.error
 import urllib.parse
@@ -34,15 +41,29 @@ def read_env():
 
 
 ENV = read_env()
-APP = f"http://localhost:{ENV.get('APP_HOST_PORT', '8000')}"
-KEYCLOAK = f"http://localhost:{ENV.get('KEYCLOAK_HOST_PORT', '8080')}"
+APP_HOST = ENV.get("BLUEPORTAL_HOST", "blueportal.localhost")
+SSO_HOST = ENV.get("KEYCLOAK_HOST", "sso.blueportal.localhost")
+APP = f"https://{APP_HOST}"
+KEYCLOAK = f"https://{SSO_HOST}"
+CA_FILE = ROOT / "certs" / "blueportal-local-ca.crt"
+
+# Browsers resolve every *.localhost name to the loopback address by themselves;
+# Windows' own resolver does not, so do what the browser does.
+_real_getaddrinfo = socket.getaddrinfo
 
 
-class LocalhostCookiePolicy(http.cookiejar.DefaultCookiePolicy):
-    """Browsers treat http://localhost as a secure context; do the same."""
+def _getaddrinfo(host, *args, **kwargs):
+    if isinstance(host, str) and host.endswith(".localhost"):
+        host = "127.0.0.1"
+    return _real_getaddrinfo(host, *args, **kwargs)
 
-    def return_ok_secure(self, cookie, request):
-        return True
+
+socket.getaddrinfo = _getaddrinfo
+
+if not CA_FILE.exists():
+    sys.exit(f"{CA_FILE} not found. Start the stack first: docker compose up -d")
+TLS = ssl.create_default_context(cafile=str(CA_FILE))  # verify chain + host name; TLS 1.2+
+TLS.minimum_version = ssl.TLSVersion.TLSv1_2
 
 
 class FormParser(HTMLParser):
@@ -63,17 +84,31 @@ class FormParser(HTMLParser):
             self._current = None
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 class Browser:
     def __init__(self):
-        self.jar = http.cookiejar.CookieJar(policy=LocalhostCookiePolicy())
-        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
+        # Standard cookie policy: Secure cookies are only ever sent over https.
+        self.jar = http.cookiejar.CookieJar()
+        self.last_headers = {}
+        self.opener = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=TLS), urllib.request.HTTPCookieProcessor(self.jar)
+        )
 
-    def request(self, url, data=None):
+    def request(self, url, data=None, referer=None):
         body = urllib.parse.urlencode(data).encode() if data is not None else None
+        request = urllib.request.Request(url, data=body)
+        if referer:
+            request.add_header("Referer", referer)  # browsers send it on same-origin POSTs
         try:
-            with self.opener.open(urllib.request.Request(url, data=body), timeout=30) as response:
+            with self.opener.open(request, timeout=30) as response:
+                self.last_headers = response.headers
                 return response.status, response.geturl(), response.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as error:
+            self.last_headers = error.headers
             return error.code, error.geturl(), error.read().decode("utf-8", "replace")
 
     def get(self, path):
@@ -84,15 +119,83 @@ class Browser:
         parser.feed(html)
         return parser.forms
 
+    def cookies_for(self, host):
+        return [c for c in self.jar if c.domain.lstrip(".") in (host, host + ".local")]
+
 
 results = []
 
 
 def check(label, condition, detail=""):
     results.append(bool(condition))
-    print(f"  {'PASS' if condition else 'FAIL'}  {label}{'' if condition else '  -> ' + detail}")
+    print(f"  {'PASS' if condition else 'FAIL'}  {label}{'' if condition else '  -> ' + str(detail)}")
 
 
+def info(label):
+    print(f"  INFO  {label}")
+
+
+# --------------------------------------------------------------- transport
+def raw_status(url):
+    opener = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=TLS))
+    try:
+        with opener.open(url, timeout=15) as response:
+            return response.status, response.headers
+    except urllib.error.HTTPError as error:
+        return error.code, error.headers
+
+
+def peer_certificate(host):
+    with socket.create_connection((host, 443), timeout=10) as raw:
+        with TLS.wrap_socket(raw, server_hostname=host) as tls:
+            return tls.getpeercert(), tls.version()
+
+
+def port_closed(port):
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=2):
+            return False
+    except OSError:
+        return True
+
+
+def transport_checks():
+    print("[transport security]")
+    for host in (APP_HOST, SSO_HOST):
+        try:
+            cert, version = peer_certificate(host)
+            issuer = dict(x[0] for x in cert["issuer"])
+            names = [v for k, v in cert.get("subjectAltName", []) if k == "DNS"]
+            check(f"{host}: certificate verified against the local CA ({version}, issuer '{issuer.get('commonName')}')",
+                  host in names, names)
+        except (ssl.SSLError, OSError) as exc:
+            check(f"{host}: certificate verified against the local CA", False, exc)
+        status, headers = raw_status(f"http://{host}/some/path?x=1")
+        check(f"http://{host} redirects to https", status in (301, 308) and
+              headers.get("Location", "") == f"https://{host}/some/path?x=1", (status, headers.get("Location")))
+    try:
+        windows_trust = ssl.create_default_context()
+        with socket.create_connection((APP_HOST, 443), timeout=10) as raw:
+            with windows_trust.wrap_socket(raw, server_hostname=APP_HOST):
+                info("the local CA is trusted by this Windows user (browsers will show a padlock)")
+    except ssl.SSLError:
+        info("the local CA is NOT yet trusted by Windows: run scripts\\certs\\trust-local-ca.ps1 for browsers")
+
+    status, headers = raw_status(APP + "/accounts/login/")
+    check("BluePortal sends HSTS", "max-age=" in headers.get("Strict-Transport-Security", ""))
+    with urllib.request.urlopen(KEYCLOAK + "/realms/blueportal/.well-known/openid-configuration",
+                                context=TLS, timeout=15) as response:
+        discovery = json.load(response)
+    check("Keycloak issuer is the public HTTPS URL", discovery["issuer"] == f"{KEYCLOAK}/realms/blueportal",
+          discovery["issuer"])
+    endpoints = [discovery[k] for k in ("authorization_endpoint", "token_endpoint", "userinfo_endpoint",
+                                        "jwks_uri", "end_session_endpoint")]
+    check("every advertised OIDC endpoint is https", all(e.startswith(KEYCLOAK + "/") for e in endpoints), endpoints)
+    for port, name in ((8000, "Django"), (8080, "Keycloak"), (3306, "MySQL")):
+        check(f"{name} port {port} is not reachable from the host (only via Caddy)", port_closed(port))
+
+
+# --------------------------------------------------------------- sign-in
 def sign_in(username, password, next_path="/employees/"):
     browser = Browser()
     status, url, html = browser.get(next_path)
@@ -100,13 +203,15 @@ def sign_in(username, password, next_path="/employees/"):
           url.startswith(APP + "/accounts/login/") and "Sign in with BluePortal SSO" in html, url)
     status, url, html = browser.get("/oidc/authenticate/?" + urllib.parse.urlencode({"next": next_path}))
     login_form = next((f for f in browser.forms(html) if f["id"] == "kc-form-login"), None)
-    check("redirected to the Keycloak login form", url.startswith(KEYCLOAK) and login_form is not None, url)
+    check("redirected to the Keycloak login form (https)", url.startswith(KEYCLOAK + "/") and login_form is not None, url)
     if login_form is None:
-        return None, None
+        return None, (None, None, None)
     query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
-    check("authorization request uses PKCE (S256)", query.get("code_challenge_method") == ["S256"])
+    check("authorization request uses PKCE (S256) and an https callback",
+          query.get("code_challenge_method") == ["S256"] and query.get("redirect_uri") == [APP + "/oidc/callback/"])
+    check("Keycloak login form posts over https", login_form["action"].startswith(KEYCLOAK + "/"))
     fields = dict(login_form["inputs"], username=username, password=password)
-    status, url, html = browser.request(login_form["action"], fields)
+    status, url, html = browser.request(login_form["action"], fields, referer=url)
     return browser, (status, url, html)
 
 
@@ -114,19 +219,36 @@ def has_salary(html):
     return 'data-sensitive="salary-history"' in html
 
 
+def cookie_checks(browser, name):
+    app_cookies = browser.cookies_for(APP_HOST)
+    session = next((c for c in app_cookies if c.name == "__Host-bp_session"), None)
+    check(f"{name}: session cookie is __Host-, Secure and HttpOnly",
+          session is not None and session.secure and session.has_nonstandard_attr("HttpOnly"),
+          [c.name for c in app_cookies])
+    check(f"{name}: every BluePortal cookie is Secure", app_cookies and all(c.secure for c in app_cookies),
+          [(c.name, c.secure) for c in app_cookies])
+    kc_cookies = browser.cookies_for(SSO_HOST)
+    check(f"{name}: every Keycloak cookie is Secure", kc_cookies and all(c.secure for c in kc_cookies),
+          [(c.name, c.secure) for c in kc_cookies])
+    probe = urllib.request.Request(f"http://{APP_HOST}/employees/")
+    browser.jar.add_cookie_header(probe)
+    check(f"{name}: no cookie would be sent over plain http", not probe.has_header("Cookie"))
+
+
 def sign_out(browser, name):
     status, url, html = browser.get("/employees/")
     token = next((f["inputs"].get("csrfmiddlewaretoken") for f in browser.forms(html)
                   if f["action"] == "/accounts/logout/"), None)
     check(f"{name}: sign-out form carries a CSRF token", bool(token))
-    status, url, html = browser.request(APP + "/accounts/logout/", {"csrfmiddlewaretoken": token or ""})
+    status, url, html = browser.request(APP + "/accounts/logout/", {"csrfmiddlewaretoken": token or ""},
+                                        referer=APP + "/employees/")
     check(f"{name}: sign-out returns to the signed-out page via Keycloak",
           url.startswith(APP + "/accounts/logged-out/") and "You are signed out" in html, url)
     status, url, html = browser.get("/employees/")
     check(f"{name}: BluePortal session is gone", url.startswith(APP + "/accounts/login/"), url)
     status, url, html = browser.get("/oidc/authenticate/?next=/employees/")
     check(f"{name}: Keycloak SSO session is gone (login form shown again)",
-          url.startswith(KEYCLOAK) and 'id="kc-form-login"' in html, url)
+          url.startswith(KEYCLOAK + "/") and 'id="kc-form-login"' in html, url)
 
 
 def main():
@@ -138,17 +260,20 @@ def main():
     if not all(accounts.values()):
         sys.exit("Demo passwords are missing from .env (run scripts/new-env.ps1).")
 
-    print(f"BluePortal {APP}  |  Keycloak {KEYCLOAK}\n")
+    print(f"BluePortal {APP}  |  Keycloak {KEYCLOAK}  |  CA {CA_FILE.name}\n")
+    transport_checks()
 
-    print("[wrong password]")
+    print("\n[wrong password]")
     browser, (status, url, html) = sign_in("employee.demo", "definitely-not-the-password")
-    check("wrong password is refused by Keycloak", url.startswith(KEYCLOAK) and "Invalid username or password" in html, url)
+    check("wrong password is refused by Keycloak",
+          url and url.startswith(KEYCLOAK) and "Invalid username or password" in html, url)
     check("no BluePortal session was created", browser.get("/employees/")[1].startswith(APP + "/accounts/login/"))
 
     print("\n[employee.demo - Georgi Facello #10001, role: employee]")
     browser, (status, url, html) = sign_in("employee.demo", accounts["employee.demo"])
     check("signed in and returned to the requested page", status == 200 and url == APP + "/employees/", url)
     check("top bar shows the signed-in employee and role", "Georgi Facello" in html and ">Employee<" in html)
+    cookie_checks(browser, "employee.demo")
     status, url, html = browser.get("/")
     check("home page is the employee's own profile", url == APP + "/employees/10001/", url)
     check("sees OWN salary history (88,958)", has_salary(html) and "88,958" in html)

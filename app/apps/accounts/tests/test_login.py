@@ -5,7 +5,7 @@ from urllib.parse import parse_qs, urlparse
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.test import Client
+from apps.core.testing import SecureClient
 from django.urls import reverse
 
 from apps.accounts.models import UserProfile
@@ -31,7 +31,7 @@ def group_names(user):
 class AnonymousAccessTests(HRTestCase):
     def setUp(self):
         super().setUp()
-        self.client = Client()  # not signed in
+        self.client = SecureClient()  # not signed in
 
     def test_unauthenticated_visitors_are_redirected_to_login(self):
         for url in PROTECTED_URLS:
@@ -63,14 +63,14 @@ class AnonymousAccessTests(HRTestCase):
         response = self.client.get("/employees/", follow=True)
         self.assertContains(response, "Your session has ended")
         # Shown once, and never for a first visit.
-        fresh = Client().get("/employees/", follow=True)
+        fresh = SecureClient().get("/employees/", follow=True)
         self.assertNotContains(fresh, "Your session has ended")
 
 
 class SignInTests(HRTestCase):
     def setUp(self):
         super().setUp()
-        self.client = Client()
+        self.client = SecureClient()
         self.flow = OIDCFlow(self.client)
 
     def test_authorization_request_uses_pkce_state_and_nonce(self):
@@ -165,7 +165,7 @@ class RejectedSignInTests(HRTestCase):
 
     def setUp(self):
         super().setUp()
-        self.client = Client()
+        self.client = SecureClient()
         self.flow = OIDCFlow(self.client)
 
     def assertRejected(self, response, reason, username=None):
@@ -233,7 +233,7 @@ class RejectedSignInTests(HRTestCase):
 class SessionTests(HRTestCase):
     def setUp(self):
         super().setUp()
-        self.client = Client()
+        self.client = SecureClient()
         self.flow = OIDCFlow(self.client)
         self.flow.sign_in(claims_for("hr.demo", ["employee", "hr"], 10002))
         self.client.session.save()
@@ -259,7 +259,7 @@ class SessionTests(HRTestCase):
         self.assertEqual(self.client.get("/employees/").status_code, 200)  # still signed in
 
     def test_logout_is_csrf_protected(self):
-        csrf_client = Client(enforce_csrf_checks=True)
+        csrf_client = SecureClient(enforce_csrf_checks=True)
         csrf_client.cookies = self.client.cookies
         self.assertEqual(csrf_client.post(reverse("accounts:logout")).status_code, 403)
         self.assertEqual(self.client.get("/employees/").status_code, 200)
@@ -271,6 +271,9 @@ class SessionTests(HRTestCase):
         self.assertEqual(cookie["samesite"], "Lax")
         self.assertEqual(settings.SESSION_COOKIE_AGE, 3600)
         self.assertTrue(settings.SESSION_EXPIRE_AT_BROWSER_CLOSE)
+        # Phase 4: HTTPS-only cookie with the __Host- prefix.
+        self.assertTrue(cookie["secure"])
+        self.assertTrue(settings.SESSION_COOKIE_NAME.startswith("__Host-"))
 
     def test_expired_sso_check_redirects_to_keycloak_silently(self):
         session = self.client.session

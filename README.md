@@ -5,12 +5,12 @@ university enterprise systems project. It is designed as a **modular monolith**:
 one Django application made of clearly separated modules, backed by MySQL, secured
 with Keycloak single sign-on, served over HTTPS by Caddy, and built and deployed by Jenkins.
 
-> **Current status: Phase 3 complete.** Sign-in is real single sign-on through **Keycloak
-> (OpenID Connect)** with three local demonstration accounts. Employee, HR and Administrator
-> roles are enforced on the server, salary history is visible according to the permission
-> matrix, and sensitive access is audited. 179 automated tests plus a 42-check live
-> end-to-end sign-in test pass. (BluePortal does **not** use Active Directory; the demo
-> users live in Keycloak.)
+> **Current status: Phase 4 complete.** Everything a browser talks to is **HTTPS** through
+> **Caddy**: BluePortal at <https://blueportal.localhost> and Keycloak sign-in at
+> <https://sso.blueportal.localhost>. HTTP only redirects to HTTPS, session cookies are
+> Secure, and the app, Keycloak and MySQL ports are no longer exposed. 197 automated tests and
+> 60 live end-to-end checks pass. (BluePortal does **not** use Active Directory; the demo users
+> live in Keycloak.)
 
 ---
 
@@ -22,17 +22,19 @@ with Keycloak single sign-on, served over HTTPS by Caddy, and built and deployed
 4. [Repository layout](#repository-layout)
 5. [Prerequisites](#prerequisites)
 6. [First-time setup (Windows / PowerShell)](#first-time-setup-windows--powershell)
-7. [Signing in: demo accounts](#signing-in-demo-accounts)
-8. [Roles and permissions](#roles-and-permissions)
-9. [Using the application](#using-the-application)
-10. [Keycloak administration](#keycloak-administration)
-11. [Everyday commands](#everyday-commands)
-12. [Automated tests](#automated-tests)
-13. [Resetting (destructive)](#resetting-destructive)
-14. [Troubleshooting](#troubleshooting)
-15. [Security notes](#security-notes)
-16. [Roadmap](#roadmap)
-17. [Data source and licence](#data-source-and-licence)
+7. [Trusting the local HTTPS certificate (Windows)](#trusting-the-local-https-certificate-windows)
+8. [Signing in: demo accounts](#signing-in-demo-accounts)
+9. [Roles and permissions](#roles-and-permissions)
+10. [URLs](#urls)
+11. [Keycloak administration](#keycloak-administration)
+12. [Everyday commands](#everyday-commands)
+13. [Automated tests](#automated-tests)
+14. [Upgrading an existing Phase 3 installation](#upgrading-an-existing-phase-3-installation)
+15. [Resetting (destructive)](#resetting-destructive)
+16. [Troubleshooting](#troubleshooting)
+17. [Security notes](#security-notes)
+18. [Roadmap](#roadmap)
+19. [Data source and licence](#data-source-and-licence)
 
 ---
 
@@ -46,7 +48,7 @@ with Keycloak single sign-on, served over HTTPS by Caddy, and built and deployed
 | 4 | Keycloak SSO using OpenID Connect | 3 | **Done** |
 | 5 | Three roles: Employee, HR, Administrator | 3 | **Done** |
 | 6 | Backend-enforced role-based access control (RBAC) | 3 | **Done** |
-| 7 | HTTPS/TLS through Caddy | 4 | Planned |
+| 7 | HTTPS/TLS through Caddy | 4 | **Done** |
 | 8 | HR support ticketing: submission, assignment, status changes, comments, resolution | 5 | Planned |
 | 9 | HR document repository with access restrictions | 6 | Planned |
 | 10 | Audit logging of important user and administrative actions | 3 onward | **Foundation done** (sign-ins, sensitive-data access, access changes) |
@@ -59,123 +61,139 @@ with Keycloak single sign-on, served over HTTPS by Caddy, and built and deployed
 
 | Layer | Technology |
 |---|---|
+| HTTPS / reverse proxy | **Caddy 2.11.9**: TLS 1.2/1.3 with certificates from Caddy's **local certificate authority** |
 | Web application | Python 3.12, **Django 5.2 LTS**, server-rendered templates, own CSS design system |
-| Sign-in (client) | **mozilla-django-oidc 5.0.2** (officially supports Django 5.2), extended by a BluePortal backend |
+| Sign-in (client) | **mozilla-django-oidc 5.0.2**, extended by a BluePortal backend |
 | Identity provider | **Keycloak 26.8.2**, realm `blueportal`, OpenID Connect authorization-code flow with PKCE |
 | Application server | gunicorn 23, static files via WhiteNoise |
-| Database | **MySQL 8.4 LTS** (Docker): `employees` (read-only), `blueportal` (app), `keycloak` (identity) |
+| Database | **MySQL 8.4 LTS**: `employees` (read-only), `blueportal` (app), `keycloak` (identity) |
 | Caching | Django's built-in database cache (no Redis) |
-| HTTPS / reverse proxy | **Caddy** (Phase 4) |
 | Containers | **Docker Compose** |
 | CI/CD | **Jenkins LTS** (Phase 7) |
-| Source control | Git + GitHub (`Hairsalan/team-blue`) |
 
-Deliberately **not** used: Kafka, Redis, Camunda, microservices, Kubernetes. They are documented
-as future extensions in [docs/architecture.md](docs/architecture.md#future-extensions).
+Deliberately **not** used: Kafka, Redis, Camunda, microservices, Kubernetes (documented as future
+extensions in [docs/architecture.md](docs/architecture.md#future-extensions)).
 
 ## Architecture overview
 
 ```
-              (1) sign-in redirect                       (3) code → tokens, keys, userinfo
- Browser ─────────────────────────► Keycloak :8080 ◄──────────────────────────────┐
-    │  ▲ (2) user signs in at Keycloak     │ realm "blueportal"                    │ back channel
-    │  └────────── code ───────────────────┘ roles: employee, hr, admin           │ (keycloak:8080)
-    ▼                                                                              │
- BluePortal (Django) :8000 ───────────────────────────────────────────────────────┘
-    │  accounts · audit · administration · core · hr · dashboard · directory · departments
-    ▼
- MySQL 8.4:  employees (original, READ-ONLY) · blueportal (app, sessions, audit) · keycloak (identity)
+            https://blueportal.localhost          https://sso.blueportal.localhost
+ Browser ─────────────┐                     ┌──────────────────┘
+  (TLS, port 443;     ▼                     ▼
+   port 80 → 308)  ┌───────────────────────────────┐   the only service published on the host
+                   │ Caddy (local CA certificates) │   (127.0.0.1:80 and :443)
+                   └──────┬──────────────────┬─────┘
+          private Docker  │ app:8000         │ keycloak:8080
+          network         ▼                  ▼
+                   BluePortal (Django) ──HTTPS via Caddy──► Keycloak (back channel: token, keys, userinfo,
+                          │                                  │       verified against the local CA)
+                          ▼                                  ▼
+                   MySQL 8.4: employees (READ-ONLY) · blueportal · keycloak     (not published)
 ```
 
-Details: [docs/architecture.md](docs/architecture.md) (authentication and authorization
-architecture, module responsibilities) and [docs/database.md](docs/database.md).
+Details: [docs/architecture.md](docs/architecture.md) (HTTPS, authentication and authorization
+architecture, modules) and [docs/database.md](docs/database.md).
 
 ## Repository layout
 
 ```
 team-blue/
 ├── README.md                    ← you are here
-├── docker-compose.yml           ← mysql, keycloak, app, tests
+├── docker-compose.yml           ← caddy, caddy-ca-export, mysql, keycloak, app, tests
+├── compose.db-port.yml          ← OPTIONAL: publish MySQL on 127.0.0.1 for a database GUI
 ├── .env.example                 ← configuration template (copy to .env)
+├── caddy/Caddyfile              ← HTTPS reverse proxy configuration
+├── certs/                       ← (generated, git-ignored) PUBLIC root certificate of the local CA
 ├── docs/                        ← architecture.md, database.md
-├── keycloak/
-│   ├── Dockerfile               ← optimized Keycloak 26.8.2 image (MySQL)
-│   └── realm/blueportal-realm.json  ← realm, client, roles, demo users (secrets are ${ENV} placeholders)
+├── keycloak/                    ← Keycloak image and version-controlled realm
 ├── scripts/
 │   ├── new-env.ps1              ← creates/updates .env with random secrets
+│   ├── certs/trust-local-ca.ps1 ← trust / untrust the local CA for your Windows user
+│   ├── keycloak/apply-https-settings.sh ← update a realm imported before Phase 4
 │   ├── db/                      ← database scripts (run inside the MySQL container)
-│   └── sso/verify-sso.py        ← live end-to-end sign-in test (standard-library Python)
-└── app/                         ← the Django application
-    ├── blueportal/              ← settings, test settings, router, test safety, URLs
-    └── apps/
-        ├── core/                ← layout, design system, charts, pagination, health check
-        ├── hr/                  ← read-only data layer over the employees database
-        ├── accounts/            ← Keycloak sign-in, role sync, authorization rules  (Phase 3)
-        ├── audit/               ← append-only audit log                              (Phase 3)
-        ├── administration/      ← user access, permission matrix, audit log viewer   (Phase 3)
-        ├── dashboard/  directory/  departments/
+│   └── sso/verify-sso.py        ← live end-to-end HTTPS + sign-in test (standard-library Python)
+└── app/                         ← the Django application (modules under app/apps/)
 ```
 
 ## Prerequisites
 
 | Software | Why | Check with |
 |---|---|---|
-| Docker Desktop (WSL 2 backend), about 3 GB free memory | Runs MySQL, Keycloak, the app and the tests | `docker compose version` |
+| Docker Desktop (WSL 2 backend), about 3 GB free memory | Runs everything | `docker compose version` |
+| **Ports 80 and 443 free** on this computer | Caddy listens on them (127.0.0.1 only) | `Get-NetTCPConnection -LocalPort 80,443 -State Listen` (no output = free) |
+| A current browser (Edge, Chrome, Firefox) | They resolve `*.localhost` names to this computer automatically | – |
 | Git | Source control | `git --version` |
 | A clone of `datacharmer/test_db` **next to** this folder | The sample employee data | `Test-Path ..\test_db\employees.sql` |
-| Python 3 on Windows (optional) | Only for the live sign-in check `scripts\sso\verify-sso.py` (no packages needed) | `python --version` |
+| Python 3 on Windows (optional) | Only for the live check `scripts\sso\verify-sso.py` (no packages) | `python --version` |
 
 ## First-time setup (Windows / PowerShell)
 
 Run from the `team-blue` folder with Docker Desktop running.
 
-**1. Create or update your private `.env`.** It gets random secrets that are never shown or committed.
-If you already have a `.env`, only the missing settings are added.
+**1. Create or update your private `.env`** (random secrets; existing values are kept):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\new-env.ps1
 ```
 
-**2. Start MySQL and create the database users:**
+**2. Start MySQL, create the database users, import the employees data** (import: first time only, about 3 minutes):
 
 ```powershell
 docker compose up -d mysql
-docker compose ps                                                    # wait for "(healthy)"
+docker compose ps                                                         # wait for "(healthy)"
 docker compose exec mysql bash /opt/blueportal/db/setup-app-database.sh   # safe to repeat
-```
-
-**3. Import the employees database** (first time only, about 3 minutes, validated automatically):
-
-```powershell
 docker compose exec mysql bash /opt/blueportal/db/import-employees.sh
 ```
 
-**4. Start Keycloak.** Its **first** start creates about 90 tables in MySQL. On Docker Desktop for
-Windows this is slow (20 minutes or more) unless you temporarily relax disk flushing:
+**3. Start Keycloak** (its first start creates its schema; on Docker Desktop for Windows use the temporary speed-up):
 
 ```powershell
-docker compose exec mysql bash /opt/blueportal/db/fast-ddl.sh on     # temporary speed-up
+docker compose exec mysql bash /opt/blueportal/db/fast-ddl.sh on
 docker compose up -d --build keycloak
-docker compose ps                                                    # wait until keycloak is "(healthy)"
-docker compose exec mysql bash /opt/blueportal/db/fast-ddl.sh off    # restore safe defaults
+docker compose ps                                                         # wait for keycloak "(healthy)"
+docker compose exec mysql bash /opt/blueportal/db/fast-ddl.sh off
 ```
 
-The realm, client, roles and demo users are imported automatically from
-`keycloak/realm/blueportal-realm.json`. Later starts take about 20 seconds.
-
-**5. Build and start BluePortal:**
+**4. Start everything else (Caddy, BluePortal):**
 
 ```powershell
-docker compose up -d --build app
-docker compose ps                                                    # wait for app "(healthy)"
-docker compose exec app python manage.py verify_identity_mappings    # demo accounts → real employees
+docker compose up -d --build
+docker compose ps        # caddy, mysql, keycloak, app "(healthy)"; caddy-ca-export "Exited (0)"
 ```
 
-**6. Open <http://localhost:8000>** and sign in (next section).
+Caddy creates a private certificate authority on its first start; `caddy-ca-export` copies its
+**public** root certificate to `certs\blueportal-local-ca.crt`.
+
+**5. Trust the local certificate** (once per computer, next section), then open
+**<https://blueportal.localhost>**.
+
+## Trusting the local HTTPS certificate (Windows)
+
+BluePortal's certificates are issued by Caddy's **local certificate authority (CA)**, which exists
+only on your computer. Until Windows trusts that CA, browsers show "Your connection isn't private".
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\certs\trust-local-ca.ps1
+```
+
+The script prints the CA's subject, expiry and **thumbprint**, then imports it into
+*Current User → Trusted Root Certification Authorities* (no administrator rights needed).
+Windows shows a security warning: **check that the thumbprint matches** and click **Yes**.
+Restart the browser afterwards.
+
+- **Edge and Chrome** use the Windows store: nothing else to do.
+- **Firefox**: it uses this store only when `security.enterprise_roots.enabled` is `true`
+  (check in `about:config`), or import the certificate in Firefox's own certificate settings.
+- **Remove the trust** when you no longer need it:
+  `powershell -ExecutionPolicy Bypass -File .\scripts\certs\trust-local-ca.ps1 -Remove`
+- The CA's **private key never leaves** the `caddy_data` Docker volume. Never share `caddy_data`.
+  Deleting that volume creates a new CA (you would trust the new one and remove the old one).
+- Manual alternative: double-click `certs\blueportal-local-ca.crt` → *Install Certificate* →
+  *Current User* → *Place all certificates in the following store* → *Trusted Root Certification Authorities*.
 
 ## Signing in: demo accounts
 
-Sign-in happens on Keycloak's page (<http://localhost:8080>); BluePortal never sees passwords.
+Sign-in happens on Keycloak's page (<https://sso.blueportal.localhost>); BluePortal never sees passwords.
 
 | Username | Person in the employees database | Roles | What it demonstrates |
 |---|---|---|---|
@@ -183,29 +201,24 @@ Sign-in happens on Keycloak's page (<http://localhost:8080>); BluePortal never s
 | `hr.demo` | Karsten Sigstam, #110228, Manager, Human Resources | Employee + HR | All salaries and personal details; HR dashboard |
 | `admin.demo` | Lucien Rosenbaum, #10046, Senior Staff, Research | Administrator | Administration and audit log; **no** salary access |
 
-**Passwords** are random values in your private `.env` file. To see them:
+**Passwords** are random values in your private `.env`:
 
 ```powershell
 Select-String -Path .env -Pattern '^BLUEPORTAL_DEMO_'
 ```
 
-They are applied when the realm is **first** imported; changing them in `.env` later has no effect
-(change them in the Keycloak admin console, or reset Keycloak, see below).
+They are applied when the realm is **first** imported (later changes in `.env` have no effect; change
+them in the Keycloak admin console or reset Keycloak).
 
-**Sign in:** open <http://localhost:8000>, click **Sign in with BluePortal SSO**, enter the username
-and password on the Keycloak page. You return to the page you originally asked for.
-
-**Sign out:** click **Sign out** (top right). This ends both your BluePortal session and your
-Keycloak single sign-on session, then shows "You are signed out".
-
-**Sessions:** a BluePortal session ends after 1 hour of inactivity or when the browser closes.
-Every 5 minutes BluePortal silently re-checks the Keycloak session and re-reads your roles; if your
-Keycloak session ended or your roles were removed, you are signed out.
+**Sign in:** open <https://blueportal.localhost>, click **Sign in with BluePortal SSO**, enter the
+username and password on the Keycloak page; you return to the page you asked for.
+**Sign out:** click **Sign out** (top right): this ends both the BluePortal and the Keycloak session.
+**Sessions** end after 1 hour of inactivity or when the browser closes; every 5 minutes BluePortal
+silently re-checks the Keycloak session and roles.
 
 ## Roles and permissions
 
-Roles come from Keycloak and are **additive**. They are enforced on the server for every request.
-Hiding a button never replaces a check.
+Roles come from Keycloak, are additive, and are enforced on the server for every request.
 
 | Capability | Employee | HR | Administrator |
 |---|:-:|:-:|:-:|
@@ -217,36 +230,35 @@ Hiding a button never replaces a check.
 | Audit log | ❌ | ❌ | ✅ |
 | HR requests (Phase 5: submit own / manage all) | own | all | – |
 
-- An **Administrator does not see salaries** unless Keycloak *also* assigns the HR role.
-- Every view of salary history or personal details is written to the audit log; if the audit
-  record cannot be written, the data is not shown.
-- Employee accounts must be linked to an existing employee number; sign-in is refused otherwise.
+An **Administrator does not see salaries** unless Keycloak *also* assigns the HR role. Every view of
+salary history or personal details is audited; if auditing fails, the data is not shown.
 
-## Using the application
+## URLs
 
-| Page | URL | Who |
+| What | URL | Who |
 |---|---|---|
-| Sign-in page | <http://localhost:8000/accounts/login/> | everyone |
-| Home | <http://localhost:8000/> | HR/Admin: dashboard · Employee: own profile |
-| My profile | <http://localhost:8000/accounts/me/> | accounts linked to an employee |
+| BluePortal | <https://blueportal.localhost> | everyone (sign-in required) |
+| Sign-in page | <https://blueportal.localhost/accounts/login/> | everyone |
 | Employee directory / profile | `/employees/`, e.g. `/employees/10001/` | all roles |
 | Departments | `/departments/`, e.g. `/departments/d005/` | all roles |
-| Administration | `/administration/`, `/administration/users/`, `/administration/audit/` | Administrator |
-| Health check | `/healthz/` | public (no data) |
+| Administration | `/administration/`, `/users/`, `/audit/` | Administrator |
+| Keycloak sign-in pages | <https://sso.blueportal.localhost/realms/blueportal/account/> | demo users (own account page) |
+| Keycloak admin console | <https://sso.blueportal.localhost/admin/> | `kcadmin` |
+| `http://...` versions of the above | redirect permanently (308) to `https://` | – |
+
+The former `http://localhost:8000` and `http://localhost:8080` addresses no longer exist.
 
 ## Keycloak administration
 
 Keycloak's own administrator (not a BluePortal user) is `kcadmin`; its password is
-`KEYCLOAK_ADMIN_PASSWORD` in `.env`. Admin console: <http://localhost:8080/admin/>
+`KEYCLOAK_ADMIN_PASSWORD` in `.env`. Admin console: <https://sso.blueportal.localhost/admin/>
 
-**Give an Administrator the HR role** (or remove it):
-Admin console → realm **blueportal** → **Users** → `admin.demo` → **Role mapping** →
-**Assign role** → filter by realm roles → `hr` → **Assign**. The change applies at the user's
-next sign-in (or within 5 minutes for an active session) and is recorded in the BluePortal audit log.
+**Give an Administrator the HR role:** realm **blueportal** → **Users** → `admin.demo` →
+**Role mapping** → **Assign role** → realm role `hr`. It applies at the next sign-in (or within
+5 minutes) and is recorded in the BluePortal audit log.
 
-**Link an account to an employee:** Users → user → **Attributes / Details** → `Employee number`.
-Only Keycloak administrators can edit it; users can see it in their account page but cannot change it.
-Then check the mapping: `docker compose exec app python manage.py verify_identity_mappings`.
+**Link an account to an employee:** Users → user → `Employee number` (administrators only), then
+`docker compose exec app python manage.py verify_identity_mappings`.
 
 ## Everyday commands
 
@@ -255,99 +267,107 @@ Then check the mapping: `docker compose exec app python manage.py verify_identit
 | Start everything | `docker compose up -d` |
 | Rebuild and restart the app after code changes | `docker compose up -d --build app` |
 | Status / health | `docker compose ps` |
-| Logs | `docker compose logs app --tail 50` · `docker compose logs keycloak --tail 50` |
+| Logs | `docker compose logs app --tail 50` · `logs keycloak` · `logs caddy` |
 | Run the automated tests | `docker compose run --rm tests` |
-| **Live sign-in test** (all three demo accounts, real Keycloak) | `python .\scripts\sso\verify-sso.py` |
+| **Live HTTPS + sign-in test** (all three demo accounts) | `python .\scripts\sso\verify-sso.py` |
 | Check demo account → employee mappings | `docker compose exec app python manage.py verify_identity_mappings` |
 | Time the main queries (read-only) | `docker compose exec app python manage.py check_hr_queries` |
-| Recompute cached statistics | `docker compose exec app python manage.py warm_hr_cache --refresh` |
 | Validate `employees` (counts + SHA-2 + schema) | `docker compose exec mysql bash /opt/blueportal/db/verify-employees.sh` |
-| Prove each database user's isolation | `verify-app-database.sh` · `verify-test-database-user.sh` · `verify-keycloak-database-user.sh` (run like the line above) |
+| Prove each database user's isolation | `verify-app-database.sh` · `verify-test-database-user.sh` · `verify-keycloak-database-user.sh` |
+| Open a MySQL shell (no host port needed) | `docker compose exec mysql mysql -uroot -p` |
+| Optional: MySQL on 127.0.0.1 for a database GUI | `docker compose -f docker-compose.yml -f compose.db-port.yml up -d mysql` |
 | Stop (keeps all data) | `docker compose stop` |
 
 ## Automated tests
 
 ```powershell
-docker compose run --rm tests              # 179 tests, about 10 seconds
-python .\scripts\sso\verify-sso.py         # 42 live checks against the running stack
+docker compose run --rm tests              # 197 tests, about 15 seconds
+python .\scripts\sso\verify-sso.py         # 60 live checks against the running stack
 ```
 
-The automated suite covers the 104 Phase 2 tests (unchanged) plus Phase 3:
+- **Automated suite**: the 104 Phase 2 and 76 Phase 3 tests, plus 17 Phase 4 tests: HTTP → HTTPS
+  redirect without loops, healthcheck exemption, HSTS, Secure/`__Host-` session and CSRF cookies,
+  HTTPS CSRF origin checks, HTTPS-only OIDC callback/logout/next URLs, runtime HTTPS settings
+  (every OIDC endpoint https, verification never off), and the audit client IP behind the proxy.
+  Since Phase 4 every test request arrives as an HTTPS request through the proxy (`SecureClient`),
+  exactly like production traffic, with the production HTTPS hardening switched on.
+- **Live script**: certificates verified against the local CA (chain and host name, TLS 1.2+),
+  HTTP → HTTPS redirects for both hosts, HSTS, the HTTPS issuer and endpoints, closed internal
+  ports, then the three demo accounts end to end (PKCE, https callback, Secure cookies that are never
+  sent over HTTP, role boundaries, single sign-out).
 
-- **Sign-in flow** through the real Django OIDC views: unauthenticated redirects; employee, HR and
-  admin sign-in; PKCE, state and nonce; session-key rotation; open-redirect protection.
-- **Rejected identities**: unknown, non-numeric, missing or duplicate employee numbers; accounts
-  without a BluePortal role; tokens from the wrong issuer or for another client; userinfo for a
-  different subject; disabled accounts; forged callback state.
-- **Sessions**: logout ends both sessions (POST + CSRF only); silent Keycloak re-checks; revoked roles
-  and disabled accounts end existing sessions; expired-session message.
-- **Permission matrix**: own vs. other salaries for every role, admin without HR, admin + HR,
-  HR and admin independence, administration denied to employees and HR, direct-object access
-  refused and audited, salary withheld if auditing fails, query bounds.
-- **Configuration**: role groups hold exactly the documented permissions (manual changes are
-  reverted); the realm file contains no secrets, uses PKCE and exact redirect URIs, and only
-  administrators may edit employee numbers.
+Tests never touch real data (separate MySQL user without access to `employees` or `blueportal`).
 
-Only Keycloak's network answers are simulated in the automated suite; the live script covers the
-real Keycloak. **Tests never touch real data:** they run as a MySQL user with no access to
-`employees` or `blueportal`, against two throw-away databases.
+## Upgrading an existing Phase 3 installation
+
+Keycloak keeps its realm in its database, so a realm imported before Phase 4 still allows the old
+`http://localhost:8000` URLs. After `docker compose up -d --build`, run once:
+
+```powershell
+docker compose exec keycloak bash /opt/blueportal/keycloak-scripts/apply-https-settings.sh
+```
+
+It switches the client to HTTPS-only redirect/logout URLs and the realm to "HTTPS required for all
+requests". Then trust the local certificate (above). Your `.env` gains `BLUEPORTAL_HOST` and
+`KEYCLOAK_HOST` via `new-env.ps1`; `APP_HOST_PORT` and `KEYCLOAK_HOST_PORT` are no longer used.
 
 ## Resetting (destructive)
 
-> ⚠️ `docker compose down -v` **deletes ALL database data** (employees, blueportal, keycloak).
+> ⚠️ `docker compose down -v` **deletes ALL data volumes** (databases **and** the local CA).
 
-**Reset only Keycloak** (re-imports the realm with the passwords currently in `.env`; BluePortal
-data is kept, and returning users are re-linked automatically and audited):
+**Reset only Keycloak** (re-imports the realm with the passwords currently in `.env`):
 
 ```powershell
-docker compose stop keycloak
+docker compose stop keycloak app
 docker compose exec mysql bash -c '. /opt/blueportal/db/lib.sh; mysql_root -e "DROP DATABASE keycloak"'
 docker compose exec mysql bash /opt/blueportal/db/setup-app-database.sh
 docker compose exec mysql bash /opt/blueportal/db/fast-ddl.sh on
 docker compose up -d keycloak       # wait for "(healthy)", then:
 docker compose exec mysql bash /opt/blueportal/db/fast-ddl.sh off
+docker compose up -d
 ```
 
-**Re-import only `employees`:** `docker compose exec mysql bash /opt/blueportal/db/import-employees.sh --force`
-then `docker compose exec app python manage.py warm_hr_cache --refresh`.
+**New local CA** (e.g. if `caddy_data` was lost): `docker compose up -d` creates and exports a new
+one; run `trust-local-ca.ps1` again and remove the old CA in `certmgr.msc` (Current User →
+Trusted Root Certification Authorities → "Caddy Local Authority").
 
 ## Troubleshooting
 
 | Symptom | Cause / fix |
 |---|---|
-| `Set ... in .env` when starting | Run `powershell -ExecutionPolicy Bypass -File .\scripts\new-env.ps1`. |
-| Keycloak stays "starting" for a long time on first start | It is creating its schema. Use `fast-ddl.sh on` (setup step 4); check progress with `docker compose logs keycloak`. |
-| App container waits forever | It starts only after Keycloak is healthy (`docker compose ps`). |
-| "Invalid parameter: redirect_uri" on the Keycloak page | Use `http://localhost:8000` (or `127.0.0.1:8000`). If you changed `APP_HOST_PORT` after the first Keycloak start, reset Keycloak. |
+| Browser: "Your connection isn't private" / `NET::ERR_CERT_AUTHORITY_INVALID` | The local CA is not trusted yet: run `scripts\certs\trust-local-ca.ps1`, restart the browser. |
+| Certificate warning only in Firefox | Enable `security.enterprise_roots.enabled` in `about:config`, or import `certs\blueportal-local-ca.crt` in Firefox's certificate settings. |
+| `blueportal.localhost` "can't be reached" | Make sure `caddy` is running (`docker compose ps`). Browsers resolve `*.localhost` themselves; non-browser tools may not (see next row). |
+| A command-line tool cannot resolve `*.localhost` | Windows' resolver does not handle these names. curl resolves them itself; for other tools add `127.0.0.1 blueportal.localhost sso.blueportal.localhost` to `C:\Windows\System32\drivers\etc\hosts` (administrator). |
+| `curl` on Windows: `CERT_TRUST_REVOCATION_STATUS_UNKNOWN` | Windows' TLS library wants a revocation list, which a private CA does not publish. Use `curl --ssl-revoke-best-effort --cacert certs\blueportal-local-ca.crt https://blueportal.localhost/` (chain and host name are still verified). |
+| `port is already allocated` for 80 or 443 | Another program (IIS, Skype, another proxy) uses the port; stop it. BluePortal needs 443 (and 80 for the redirect). |
+| Keycloak page: "Invalid parameter: redirect_uri" | The realm still has pre-Phase 4 URLs: run `apply-https-settings.sh` ([upgrading](#upgrading-an-existing-phase-3-installation)). |
+| Keycloak page: "HTTPS required" | You reached Keycloak without TLS (e.g. directly on the internal network). Always use `https://sso.blueportal.localhost`. |
+| App not starting, `caddy-ca-export` failed | `docker compose logs caddy caddy-ca-export`; the export waits for Caddy's CA, then the app starts. |
+| Sign-in loops back to the sign-in page | Use `https://blueportal.localhost` (cookies are HTTPS-only and host-bound); clear site data if you used older URLs. |
 | "Your account is linked to an employee number that does not exist" | Fix the account's `Employee number` in Keycloak; run `verify_identity_mappings`. |
-| "Your account has no BluePortal role" | Assign `employee`, `hr` or `admin` in Keycloak. |
-| Demo password not accepted | Passwords are set at first realm import. Use the current value in `.env`, or reset Keycloak. After 5 wrong attempts Keycloak locks the account for a few minutes. |
-| 403 "You don't have access to this page" | Working as designed for your role (see the permission matrix). |
-| `port is already allocated` (3306, 8000 or 8080) | Change `MYSQL_HOST_PORT`, `APP_HOST_PORT` or `KEYCLOAK_HOST_PORT` in `.env` (for the last two, before Keycloak's first start). |
+| 403 "You don't have access to this page" | Working as designed for your role. |
 
 ## Security notes
 
-- **Real OIDC**: authorization-code flow with **PKCE (S256)**, state and nonce; confidential client;
-  no password grant, no implicit flow; exact redirect and post-logout URIs.
-- **Token checks** beyond the library: issuer, audience and authorized party of the ID token, and the
-  userinfo subject must equal the ID token subject.
-- **Identity mapping** is validated against the read-only employees database at every sign-in; one
-  employee number per account; users cannot edit it (Keycloak user profile: admin-only attribute).
-- **Authorization** is enforced server-side: `LoginRequiredMiddleware` protects every view by
-  default, each view checks a specific permission, and salary data is only reachable through one
-  permission-checked function.
-- **No privilege escalation**: groups are reset to the Keycloak roles at every sign-in and refresh;
-  group permissions are reset to the code-defined matrix at every migration; staff/superuser flags
-  and per-user permissions are removed; BluePortal has no Django admin site; administrators cannot
-  grant roles (roles live in Keycloak) and cannot disable their own account.
-- **Sessions**: server-side, HttpOnly, SameSite=Lax, 1-hour inactivity timeout, end at browser close,
-  key rotated at sign-in; logout is POST + CSRF and ends the Keycloak session too.
-- **Least privilege per container**: the app never receives the MySQL root, test-user, Keycloak-admin
-  or demo passwords; Keycloak's database user cannot read `employees` or `blueportal`.
-- **Original data protection is unchanged**: read-only MySQL user, READ ONLY session, model-level guard.
-- **Until Phase 4 everything is HTTP on localhost only** (ports bound to `127.0.0.1`). Secure-cookie
-  and HSTS settings are switched on with Caddy and HTTPS.
-- Keycloak's `kcadmin` is a bootstrap ("temporary") administrator, appropriate for local development.
+- **HTTPS everywhere a browser connects**: Caddy terminates TLS (1.2/1.3) for both hosts; HTTP only
+  answers with a 308 redirect; HSTS (1 year) on both hosts; no `Server` header; HTTP/3 not exposed.
+- **Minimal exposure**: only Caddy is published, and only on `127.0.0.1`. Django, Keycloak and MySQL
+  are reachable solely on the private Docker network (MySQL optionally via `compose.db-port.yml`).
+- **Cookies**: session and CSRF cookies are `Secure`, `HttpOnly`, `SameSite=Lax` and use the
+  `__Host-` prefix (host-only, never set or sent over HTTP); Keycloak's cookies are Secure too.
+- **Proxy trust**: Django trusts `X-Forwarded-Proto` (and the audit log `X-Forwarded-For`) only because
+  Caddy overwrites those headers and is the only route to Django. `ALLOWED_HOSTS` is an explicit list.
+  `SECURE_SSL_REDIRECT` is on as a second line of defence (the internal healthcheck is exempt, so no loops).
+- **OIDC over TLS end to end**: the browser flow and Django's back channel (token, keys, userinfo)
+  both use `https://sso.blueportal.localhost`, verified against the local CA, with a single issuer.
+  Certificate verification is never disabled. Keycloak requires HTTPS for every request (`sslRequired=all`).
+- **No secrets in logs**: Caddy redacts cookies and authorization headers and strips OIDC codes, ID
+  tokens and session parameters from logged URLs and redirects; Gunicorn logs paths without query strings.
+- **Unchanged from Phase 3**: PKCE, issuer/audience checks, employee mapping, exact role sync, RBAC,
+  audited sensitive access, POST + CSRF logout, database least privilege, read-only original data.
+- The local CA is for development/demonstration. A real deployment would use a public or
+  organisational CA (Caddy obtains public certificates automatically for real domain names).
 
 ## Roadmap
 
@@ -357,8 +377,8 @@ then `docker compose exec app python manage.py warm_hr_cache --refresh`.
 | **1** | MySQL 8.4, import + validate `employees`, separate `blueportal` DB, restricted user | ✅ Done |
 | **2** | Django app: HR dashboard, directory, profiles, departments, design system, tests | ✅ Done |
 | **3** | Keycloak SSO (OIDC), roles, backend RBAC, salary access, audit foundation, administration | ✅ Done |
-| 4 | HTTPS/TLS via Caddy, secure cookies, HSTS | Next |
-| 5 | HR ticketing: submit, assign, status workflow, comments, resolution | Planned |
+| **4** | HTTPS/TLS via Caddy, secure cookies, proxy hardening, reduced exposure | ✅ Done |
+| 5 | HR ticketing: submit, assign, status workflow, comments, resolution | Next |
 | 6 | HR document repository with role-based access | Planned |
 | 7 | Jenkins CI/CD (test → build → deploy), Jenkins login via Keycloak (if practical) | Planned |
 | 8 | Hardening, documentation, demo script | Planned |

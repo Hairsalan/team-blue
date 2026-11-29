@@ -68,8 +68,10 @@ PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]  # speed on
 
 # Tests never contact Keycloak: token, key and userinfo calls are simulated.
 # Unroutable ".test" host names make any accidental network call fail loudly.
-KEYCLOAK_PUBLIC_URL = "http://keycloak.invalid.test"
-KEYCLOAK_INTERNAL_URL = "http://keycloak-internal.invalid.test"
+KEYCLOAK_PUBLIC_URL = "https://keycloak.invalid.test"
+KEYCLOAK_INTERNAL_URL = "https://keycloak-internal.invalid.test"
+# The HTTPS hardening of the runtime settings (SSL redirect, Secure + __Host-
+# cookies, HSTS, proxy header) is kept; test requests use SecureClient.
 _TEST_REALM = f"{KEYCLOAK_PUBLIC_URL}/realms/blueportal"
 _TEST_INTERNAL = f"{KEYCLOAK_INTERNAL_URL}/realms/blueportal"
 OIDC_OP_ISSUER = _TEST_REALM

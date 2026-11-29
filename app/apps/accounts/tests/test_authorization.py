@@ -10,7 +10,9 @@ from unittest import mock
 from django.contrib.auth.models import Group, Permission
 from django.core.exceptions import PermissionDenied
 from django.db import DatabaseError
-from django.test import Client, RequestFactory
+from django.test import RequestFactory
+
+from apps.core.testing import SecureClient
 
 from apps.accounts import authorization
 from apps.accounts.roles import GROUP_NAMES, ROLE_PERMISSIONS, Role
@@ -33,7 +35,7 @@ class RoleUsersMixin:
         cls.admin_hr = create_portal_user("adminhr.chirstian", [Role.ADMIN, Role.HR], emp_no=10004)
 
     def client_for(self, user):
-        client = Client()
+        client = SecureClient()
         sign_in(client, user)
         return client
 

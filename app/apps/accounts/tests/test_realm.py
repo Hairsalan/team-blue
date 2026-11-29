@@ -50,6 +50,15 @@ class RealmFileTests(SimpleTestCase):
         for uri in self.client_cfg["attributes"]["post.logout.redirect.uris"].split("##"):
             self.assertTrue(uri.endswith("/accounts/logged-out/"), uri)
 
+    def test_client_urls_are_https_only(self):
+        # Every browser-facing URL is the public HTTPS address (filled in from
+        # BLUEPORTAL_PUBLIC_URL, which compose sets to https://...); no http:// at all.
+        c = self.client_cfg
+        urls = c["redirectUris"] + c["webOrigins"] + [c["rootUrl"], c["attributes"]["post.logout.redirect.uris"]]
+        for url in urls:
+            self.assertTrue(url.startswith("${BLUEPORTAL_PUBLIC_URL}"), url)
+        self.assertNotIn("http://", json.dumps(c))
+
     def test_roles_and_claims(self):
         self.assertEqual({r["name"] for r in self.realm["roles"]["realm"]}, {"employee", "hr", "admin"})
         claims = {m["config"]["claim.name"]: m["config"] for m in self.client_cfg["protocolMappers"]}
@@ -62,7 +71,7 @@ class RealmFileTests(SimpleTestCase):
         self.assertFalse(r["registrationAllowed"])
         self.assertTrue(r["bruteForceProtected"])
         self.assertIn("length(12)", r["passwordPolicy"])
-        self.assertEqual(r["sslRequired"], "external")
+        self.assertEqual(r["sslRequired"], "all")  # Phase 4: HTTPS for every request
 
     def test_users_cannot_edit_their_employee_number(self):
         component = r = self.realm["components"]["org.keycloak.userprofile.UserProfileProvider"][0]

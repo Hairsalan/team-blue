@@ -17,15 +17,18 @@ Why a modular monolith and not microservices:
 ## 2. System context
 
 ```
-                      ┌─────────────────────────── Docker Compose ────────────────────────────┐
-                      │                                                                        │
- Browser ──HTTPS:443──┼─► Caddy (TLS) ──► Django "BluePortal" ──► MySQL 8.4                    │
-                      │       │            (gunicorn)            ├─ employees  (read-only)     │
-                      │       │                │                 └─ blueportal (app data)      │
-                      │       └──────► Keycloak (OIDC IdP) ◄─────┘ token validation           │
-                      │                                                                        │
-                      │   Jenkins ──(Keycloak SSO, target)──► builds & deploys the stack       │
-                      └────────────────────────────────────────────────────────────────────────┘
+                        ┌──────────────────────── Docker Compose (private network) ───────────────────────┐
+ Browser                │                                                                                  │
+  https://blueportal.localhost ──┐                                                                         │
+  https://sso.blueportal.localhost ─► Caddy :443 (TLS, local CA) ──► app:8000  Django "BluePortal" (gunicorn)
+  http://… :80 ──► 308 to https  │      │                                │   │                             │
+                        │        │      └───────────────────────────► keycloak:8080  Keycloak (OIDC IdP)  │
+                        │        │  network aliases: the two public       │   ▲      back channel: https://sso…
+                        │        │  names resolve to Caddy in-network     │   └──── via Caddy, CA-verified │
+                        │        │                                        ▼                                │
+                        │        │                       MySQL 8.4: employees (read-only) · blueportal · keycloak
+                        │   Jenkins ──(Keycloak SSO, target)──► builds & deploys the stack   (Phase 7)      │
+                        └──────────────────────────────────────────────────────────────────────────────────┘
  GitHub (Hairsalan/team-blue) ──polled by──► Jenkins
 ```
 
@@ -35,7 +38,8 @@ Why a modular monolith and not microservices:
 | Django 5.2 app (`app` service) | All business features, RBAC enforcement, audit logging | 2 ✅ / 3 ✅ |
 | Test runner (`tests` service) | Runs the automated suite against isolated test databases | 2 ✅ |
 | Keycloak 26.8.2 (`keycloak` service) | Sign-in (OpenID Connect), user accounts, realm roles, employee-number attribute; local demonstration users (no Active Directory) | 3 ✅ |
-| Caddy | HTTPS termination with an automatically generated local certificate, reverse proxy | 4 |
+| Caddy 2.11.9 (`caddy` service) | The only browser-facing service: TLS termination with certificates from its local CA, HTTP→HTTPS redirect, reverse proxy to Django and Keycloak | 4 ✅ |
+| `caddy-ca-export` (one-shot) | Copies only the **public** root certificate of the local CA to `./certs` (for Windows trust and the app's back channel) | 4 ✅ |
 | Jenkins LTS | CI/CD: checkout, lint, test, build image, deploy | 7 |
 
 ## 3. Django applications (modules)
@@ -142,7 +146,7 @@ integration (Keycloak could federate one later without changes to BluePortal).
    │◄── 302 to Keycloak ───│  (code_verifier kept in the session)         │
    │───────────────────────────────── login page, username + password ───►│
    │◄──────────────── 302 /oidc/callback/?code&state ─────────────────────│
-   │──────────────────────►│ check state ── back channel (keycloak:8080) ─►│ token (+code_verifier)
+   │──────────────────────►│ check state ── back channel (https via Caddy)►│ token (+code_verifier)
    │                       │ verify ID token: signature (JWKS), expiry,   │ certs (JWKS)
    │                       │   nonce, issuer, audience, authorized party  │ userinfo
    │                       │ userinfo.sub == id_token.sub                 │
@@ -158,7 +162,7 @@ integration (Keycloak could federate one later without changes to BluePortal).
 | Claims | `bp_roles` (realm roles) and `employee_number` (user attribute) in ID token, access token and userinfo |
 | Employee number | Declarative user profile attribute, **editable by administrators only**, pattern-validated; no unmanaged self-service attributes |
 | Realm policies | No self-registration, no password reset by e-mail, brute-force lockout after 5 failures, password length ≥ 12, SSO idle 30 min / max 10 h, access token 5 min, login and admin events recorded |
-| Hostnames | Browser uses `http://localhost:8080`; Django calls `http://keycloak:8080` (token, JWKS, userinfo). `KC_HOSTNAME` + back-channel-dynamic keep one issuer: `http://localhost:8080/realms/blueportal` |
+| Hostnames (Phase 4) | Browser **and** Django use `https://sso.blueportal.localhost` (Django's token, JWKS and userinfo calls reach Caddy through a Docker network alias and verify its certificate against the local CA). `KC_HOSTNAME=https://sso.blueportal.localhost` gives the single issuer `https://sso.blueportal.localhost/realms/blueportal`; `KC_PROXY_HEADERS=xforwarded` lets Keycloak see the original scheme behind Caddy; realm `sslRequired=all`; client URLs are HTTPS-only |
 | Keycloak storage | Own MySQL schema `keycloak` and user, TLS to MySQL, no access to HR data |
 
 Django side (`apps.accounts.backends.BluePortalOIDCBackend`, extending mozilla-django-oidc 5.0.2):
@@ -223,8 +227,8 @@ Enforcement layers:
 - Automated tests run as a separate MySQL user with no access to real databases (see [database.md](database.md)).
 - Documents are stored on a Docker volume outside the web root and served only through
   Django after an access check.
-- HTTPS everywhere through Caddy (Phase 4). Secure, HttpOnly, SameSite cookies, HSTS, CSRF protection.
-  Until then everything is HTTP on `127.0.0.1` only; `DJANGO_SECURE_COOKIES=true` switches on secure cookies.
+- HTTPS everywhere a browser connects, through Caddy (Phase 4, see 4.7): Secure + `__Host-` cookies,
+  HSTS, HTTPS CSRF origin checks, no plain-HTTP application traffic.
 - Secrets only in `.env` (git-ignored). Each container receives only the secrets it needs.
 
 ### 4.4 Audit logging (foundation implemented in Phase 3)
@@ -255,11 +259,71 @@ Phases 5–6 add ticket and document events to the same table; a later phase can
 
 ### 4.6 Testing the security model
 
-- `docker compose run --rm tests`: the real OIDC views with simulated Keycloak responses (sign-in,
-  rejections, sessions, logout), the full permission matrix per role, IDOR attempts, configuration
-  checks (realm file, group permissions). Tests run as a MySQL user without access to real data.
-- `python scripts/sso/verify-sso.py`: 42 live checks with the real Keycloak and the three demo
-  accounts, including wrong passwords, role boundaries and single sign-out.
+- `docker compose run --rm tests` (197 tests): the real OIDC views with simulated Keycloak responses
+  (sign-in, rejections, sessions, logout), the full permission matrix per role, IDOR attempts,
+  configuration checks (realm file, group permissions), and the Phase 4 HTTPS behaviour. Every test
+  request arrives as HTTPS through the proxy (`apps.core.testing.SecureClient`) with production's
+  HTTPS hardening switched on. Tests run as a MySQL user without access to real data.
+- `python scripts/sso/verify-sso.py` (60 checks): TLS chain and host name against the local CA,
+  HTTP→HTTPS redirects, HSTS, issuer/endpoints, closed internal ports, then the three demo accounts
+  end to end, including wrong passwords, Secure cookies, role boundaries and single sign-out.
+
+### 4.7 HTTPS and network exposure (Phase 4)
+
+**Termination.** Caddy terminates TLS (1.2 and 1.3, HTTP/1.1 and HTTP/2) for two names:
+
+| Name | Upstream | Why a separate name |
+|---|---|---|
+| `https://blueportal.localhost` | `app:8000` (Django/gunicorn) | Application cookies are host-only (`__Host-`), so they are never sent to Keycloak, and vice versa |
+| `https://sso.blueportal.localhost` | `keycloak:8080` | Identity provider, own origin, own cookies and security headers |
+
+`*.localhost` names resolve to the local computer in browsers (RFC 6761) without editing the
+hosts file. Inside Docker, both names are network aliases of the Caddy container, so the app's
+back-channel calls take the same HTTPS path as the browser.
+
+**Certificates.** `local_certs` makes Caddy act as a private CA: a root (10 years) and an intermediate
+certificate, short-lived site certificates renewed automatically; nothing is requested from the
+internet. The root's private key stays in the `caddy_data` volume, which is mounted only into Caddy
+(and read-only into the one-shot exporter). The exporter copies only `root.crt` to `./certs`
+(git-ignored): Windows trusts it via `scripts/certs/trust-local-ca.ps1`, and the app uses it as the
+CA bundle for its back channel (`OIDC_VERIFY_SSL` = that file). A production deployment would point
+Caddy at a real domain (public or organisational CA) with no other changes to the application.
+
+**HTTP.** Port 80 answers every request with `308 Permanent Redirect` to the same HTTPS URL; it never
+proxies to the application, so no cookie or credential is accepted over HTTP. HSTS (1 year) tells
+browsers to use HTTPS directly afterwards. Django's `SECURE_SSL_REDIRECT` is a second line of defence;
+only `/healthz/` (internal container healthcheck, no data) is exempt, which rules out redirect loops.
+
+**Proxy trust.** Caddy sets `X-Forwarded-Proto`, `X-Forwarded-For` and `X-Forwarded-Host` itself and
+ignores client-supplied values (no trusted upstream proxies). Because the app is reachable only through
+Caddy, Django may trust `X-Forwarded-Proto` (`SECURE_PROXY_SSL_HEADER`) and the audit log takes the
+right-most `X-Forwarded-For` entry as the client IP. Caddy forwards the original `Host`, so
+`USE_X_FORWARDED_HOST` stays off and `ALLOWED_HOSTS` is an explicit list (`blueportal.localhost`,
+plus `127.0.0.1` for the healthcheck). Keycloak uses `KC_PROXY_HEADERS=xforwarded` for the same reason.
+
+**Cookies and CSRF.** Session and CSRF cookies are `Secure`, `HttpOnly`, `SameSite=Lax` and named
+`__Host-bp_session` / `__Host-csrftoken`; browsers refuse such cookies over HTTP or with a domain or
+path attribute. `CSRF_TRUSTED_ORIGINS` contains only the HTTPS origin, and HTTPS POSTs must carry a
+same-origin `Origin`/`Referer`.
+
+**Exposure.**
+
+| Service | Published on the host | Reachable from |
+|---|---|---|
+| Caddy | `127.0.0.1:80` (redirect only), `127.0.0.1:443` | this computer only |
+| Django `app:8000` | no | private Docker network (Caddy) |
+| Keycloak `keycloak:8080` (HTTP), `:9000` (health) | no | private Docker network (Caddy; healthcheck inside the container) |
+| MySQL `mysql:3306` | no (optional `compose.db-port.yml` → `127.0.0.1` only) | app, Keycloak, tests over the private network |
+
+**Logs.** Caddy's access log redacts `Cookie`, `Set-Cookie` and `Authorization` values (Caddy default)
+and filters OIDC secrets out of logged URLs and redirects: `code`, `id_token_hint`, `session_state`,
+`session_code` query parameters, the `Location` response header and the `Referer` request header.
+Gunicorn logs only the path (no query string) and the client IP from Caddy. Only the public PKCE
+`code_challenge` remains visible.
+
+Inside the private network, Caddy → app/Keycloak traffic is plain HTTP on a single-host bridge network
+(standard TLS termination); Keycloak → MySQL uses TLS. Database isolation and every Phase 1–3 control
+are unchanged.
 
 ## 5. CI/CD (Phase 7)
 

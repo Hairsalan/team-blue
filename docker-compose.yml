@@ -2,14 +2,21 @@
 # BluePortal - Docker Compose (local development)
 # =============================================================
 # Services:
-#   mysql     - MySQL 8.4 LTS (Phase 1)
-#   keycloak  - Keycloak identity provider, OpenID Connect SSO (Phase 3)
-#   app       - BluePortal Django 5.2 application (Phase 2)
-#   tests     - automated test suite, run on demand (Phase 2)
-# Later phases add caddy (HTTPS) and jenkins to this file.
+#   caddy            - HTTPS reverse proxy, the ONLY browser-facing service (Phase 4)
+#   caddy-ca-export  - one-shot: copies Caddy's PUBLIC root certificate to ./certs (Phase 4)
+#   mysql            - MySQL 8.4 LTS (Phase 1)
+#   keycloak         - Keycloak identity provider, OpenID Connect SSO (Phase 3)
+#   app              - BluePortal Django 5.2 application (Phase 2)
+#   tests            - automated test suite, run on demand (Phase 2)
+# Jenkins is added in a later phase.
+#
+# Browser URLs:  https://blueportal.localhost       (BluePortal)
+#                https://sso.blueportal.localhost   (Keycloak sign-in and admin console)
+# Port 80 only redirects to HTTPS. The app, Keycloak and MySQL ports are not
+# published on the host (see compose.db-port.yml for optional MySQL access).
 #
 # Usage (from the project folder, in PowerShell):
-#   docker compose up -d --build     # build and start mysql + keycloak + app
+#   docker compose up -d --build     # build and start everything
 #   docker compose ps                # status (wait for "healthy")
 #   docker compose run --rm tests    # run the automated tests
 #   docker compose stop              # stop, keeps data
@@ -19,6 +26,52 @@
 name: blueportal
 
 services:
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    environment:
+      BLUEPORTAL_HOST: ${BLUEPORTAL_HOST:-blueportal.localhost}
+      KEYCLOAK_HOST: ${KEYCLOAK_HOST:-sso.blueportal.localhost}
+    ports:
+      # Bound to 127.0.0.1 only. Port 80 exists only to redirect to HTTPS.
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:443:443"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data        # local CA (private keys) and certificates: never mounted elsewhere
+      - caddy_config:/config
+    networks:
+      default:
+        # Containers reach the public HTTPS names through Caddy too, so the
+        # Django -> Keycloak back channel uses the same URLs and TLS.
+        aliases:
+          - ${BLUEPORTAL_HOST:-blueportal.localhost}
+          - ${KEYCLOAK_HOST:-sso.blueportal.localhost}
+    healthcheck:
+      # Ready once the local CA exists (certificates are issued at start-up).
+      test: ["CMD-SHELL", "test -f /data/caddy/pki/authorities/local/root.crt"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+
+  caddy-ca-export:
+    # One-shot helper: publishes ONLY the public root certificate (no keys) to ./certs,
+    # where Windows (trust-local-ca.ps1) and the app container read it.
+    image: caddy:2.11.9-alpine
+    depends_on:
+      caddy:
+        condition: service_healthy
+    volumes:
+      - caddy_data:/data:ro
+      - ./certs:/export
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        cp /data/caddy/pki/authorities/local/root.crt /export/blueportal-local-ca.crt &&
+        chmod 644 /export/blueportal-local-ca.crt &&
+        echo "Exported Caddy local root CA certificate to ./certs/blueportal-local-ca.crt"
+    restart: "no"
+
   mysql:
     image: mysql:8.4                 # MySQL 8.4 LTS (receives 8.4.x patch updates)
     restart: unless-stopped
@@ -37,9 +90,8 @@ services:
       # Optional: Keycloak's own database user (see setup-app-database.sh).
       KEYCLOAK_DB_USER: ${KEYCLOAK_DB_USER:-keycloak}
       KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-}
-    ports:
-      # Bound to 127.0.0.1 only: reachable from this computer, not from the network.
-      - "127.0.0.1:${MYSQL_HOST_PORT:-3306}:3306"
+    # No host port: only containers on this network reach MySQL. For a local
+    # database GUI, add compose.db-port.yml (see README).
     volumes:
       # Persistent database files (Docker-managed volume, not in the repo).
       - mysql_data:/var/lib/mysql
@@ -70,25 +122,26 @@ services:
       KC_DB_URL: "jdbc:mysql://mysql:3306/keycloak?sslMode=REQUIRED&characterEncoding=UTF-8"
       KC_DB_USERNAME: ${KEYCLOAK_DB_USER:-keycloak}
       KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?Set KEYCLOAK_DB_PASSWORD in .env (run scripts/new-env.ps1)}
-      # Browsers reach Keycloak at localhost; Django reaches it at keycloak:8080.
-      # One fixed public hostname keeps the token issuer identical for both.
-      KC_HOSTNAME: http://localhost:${KEYCLOAK_HOST_PORT:-8080}
-      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
-      KC_HTTP_ENABLED: "true"                 # HTTPS arrives with Caddy in Phase 4
+      # Behind Caddy: one public HTTPS hostname for browsers AND for Django's back channel,
+      # so every token carries the same issuer: https://sso.blueportal.localhost/realms/blueportal
+      KC_HOSTNAME: https://${KEYCLOAK_HOST:-sso.blueportal.localhost}
+      # Caddy terminates TLS and sets X-Forwarded-*; Keycloak is not reachable from the host.
+      KC_PROXY_HEADERS: xforwarded
+      KC_HTTP_ENABLED: "true"                 # plain HTTP only on the internal Docker network
       # First-start administrator of Keycloak itself (master realm).
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-kcadmin}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Set KEYCLOAK_ADMIN_PASSWORD in .env}
       # Values substituted into the realm file on first import (never committed).
       BLUEPORTAL_OIDC_CLIENT_SECRET: ${BLUEPORTAL_OIDC_CLIENT_SECRET:?Set BLUEPORTAL_OIDC_CLIENT_SECRET in .env}
-      BLUEPORTAL_APP_PUBLIC_PORT: ${APP_HOST_PORT:-8000}
+      BLUEPORTAL_PUBLIC_URL: https://${BLUEPORTAL_HOST:-blueportal.localhost}
       BLUEPORTAL_DEMO_EMPLOYEE_PASSWORD: ${BLUEPORTAL_DEMO_EMPLOYEE_PASSWORD:?Set BLUEPORTAL_DEMO_EMPLOYEE_PASSWORD in .env}
       BLUEPORTAL_DEMO_HR_PASSWORD: ${BLUEPORTAL_DEMO_HR_PASSWORD:?Set BLUEPORTAL_DEMO_HR_PASSWORD in .env}
       BLUEPORTAL_DEMO_ADMIN_PASSWORD: ${BLUEPORTAL_DEMO_ADMIN_PASSWORD:?Set BLUEPORTAL_DEMO_ADMIN_PASSWORD in .env}
-    ports:
-      - "127.0.0.1:${KEYCLOAK_HOST_PORT:-8080}:8080"
     volumes:
       # Version-controlled realm definition, imported automatically on first start.
       - ./keycloak/realm:/opt/keycloak/data/import:ro
+      # Maintenance scripts (e.g. apply-https-settings.sh for realms imported before Phase 4).
+      - ./scripts/keycloak:/opt/blueportal/keycloak-scripts:ro
     healthcheck:
       # The image has no curl: speak HTTP to the management port with bash.
       # Ready only when /health/ready answers "200" (it answers 503 while starting).
@@ -108,10 +161,14 @@ services:
         condition: service_healthy
       keycloak:
         condition: service_healthy
+      caddy-ca-export:
+        condition: service_completed_successfully
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in .env (see README)}
       DJANGO_DEBUG: ${DJANGO_DEBUG:-false}
-      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
+      # Public name (via Caddy) and 127.0.0.1 for the container's own healthcheck.
+      DJANGO_ALLOWED_HOSTS: ${BLUEPORTAL_HOST:-blueportal.localhost},127.0.0.1
+      BLUEPORTAL_PUBLIC_URL: https://${BLUEPORTAL_HOST:-blueportal.localhost}
       BLUEPORTAL_DB_HOST: mysql
       BLUEPORTAL_DB_PORT: "3306"
       BLUEPORTAL_DB_NAME: ${BLUEPORTAL_DB_NAME:-blueportal}
@@ -119,20 +176,21 @@ services:
       BLUEPORTAL_DB_PASSWORD: ${BLUEPORTAL_DB_PASSWORD:?Set BLUEPORTAL_DB_PASSWORD in .env (see README)}
       EMPLOYEES_DB_NAME: employees
       GUNICORN_WORKERS: ${GUNICORN_WORKERS:-3}
-      # OpenID Connect (Keycloak). Browser-facing URLs use localhost;
-      # server-to-server calls (token, userinfo, keys) use the internal name.
-      KEYCLOAK_PUBLIC_URL: http://localhost:${KEYCLOAK_HOST_PORT:-8080}
-      KEYCLOAK_INTERNAL_URL: http://keycloak:8080
+      # OpenID Connect: browser AND back channel use the public HTTPS URL (through
+      # Caddy), verified against Caddy's local root certificate. Verification is ON.
+      KEYCLOAK_PUBLIC_URL: https://${KEYCLOAK_HOST:-sso.blueportal.localhost}
+      KEYCLOAK_INTERNAL_URL: https://${KEYCLOAK_HOST:-sso.blueportal.localhost}
       KEYCLOAK_REALM: blueportal
+      OIDC_CA_BUNDLE: /etc/blueportal/certs/blueportal-local-ca.crt
       OIDC_RP_CLIENT_ID: blueportal-web
       BLUEPORTAL_OIDC_CLIENT_SECRET: ${BLUEPORTAL_OIDC_CLIENT_SECRET:?Set BLUEPORTAL_OIDC_CLIENT_SECRET in .env}
       # Root, test-user, Keycloak-admin and demo passwords are deliberately NOT given to the app.
-    ports:
-      # Local access only until Caddy provides HTTPS in Phase 4.
-      - "127.0.0.1:${APP_HOST_PORT:-8000}:8000"
+    # No host port: browsers reach the app only through Caddy (HTTPS).
     volumes:
       # Realm file, read-only: lets "manage.py verify_identity_mappings" check demo mappings.
       - ./keycloak/realm:/opt/blueportal/keycloak:ro
+      # Public root certificate of Caddy's local CA (no private keys), read-only.
+      - ./certs:/etc/blueportal/certs:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz/', timeout=4)"]
       interval: 15s
@@ -164,3 +222,5 @@ services:
 
 volumes:
   mysql_data:
+  caddy_data:
+  caddy_config:

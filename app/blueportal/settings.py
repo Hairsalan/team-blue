@@ -45,7 +45,11 @@ def env_list(name, default):
 # ---------------------------------------------------------------------------
 SECRET_KEY = env_required("DJANGO_SECRET_KEY")
 DEBUG = env_bool("DJANGO_DEBUG", False)
-ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
+# Public HTTPS address (served by Caddy). 127.0.0.1 is only for the container's
+# internal healthcheck; the app port is not published on the host.
+BLUEPORTAL_PUBLIC_URL = env("BLUEPORTAL_PUBLIC_URL", "https://blueportal.localhost").rstrip("/")
+ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "blueportal.localhost,127.0.0.1")
+CSRF_TRUSTED_ORIGINS = [BLUEPORTAL_PUBLIC_URL]
 
 INSTALLED_APPS = [
     # Django framework (auth/sessions are used by Keycloak SSO in Phase 3)
@@ -205,8 +209,10 @@ LOGIN_URL = "accounts:login"
 LOGIN_REDIRECT_URL = "dashboard:index"
 LOGIN_REDIRECT_URL_FAILURE = "/accounts/login/?failed=1"
 
-KEYCLOAK_PUBLIC_URL = env("KEYCLOAK_PUBLIC_URL", "http://localhost:8080").rstrip("/")      # browser
-KEYCLOAK_INTERNAL_URL = env("KEYCLOAK_INTERNAL_URL", "http://keycloak:8080").rstrip("/")   # server-to-server
+# Since Phase 4 the browser AND the server-to-server calls use the same public
+# HTTPS URL through Caddy, so there is exactly one issuer and every call is TLS.
+KEYCLOAK_PUBLIC_URL = env("KEYCLOAK_PUBLIC_URL", "https://sso.blueportal.localhost").rstrip("/")
+KEYCLOAK_INTERNAL_URL = env("KEYCLOAK_INTERNAL_URL", KEYCLOAK_PUBLIC_URL).rstrip("/")
 KEYCLOAK_REALM = env("KEYCLOAK_REALM", "blueportal")
 _PUBLIC_REALM = f"{KEYCLOAK_PUBLIC_URL}/realms/{KEYCLOAK_REALM}"
 _INTERNAL_REALM = f"{KEYCLOAK_INTERNAL_URL}/realms/{KEYCLOAK_REALM}"
@@ -231,6 +237,11 @@ OIDC_STORE_ID_TOKEN = True          # needed as id_token_hint for single logout
 OIDC_STORE_ACCESS_TOKEN = False
 OIDC_CREATE_USER = True
 OIDC_TIMEOUT = 10
+# TLS verification of the back channel is always ON. With Caddy's local CA the
+# trust anchor is its exported public root certificate; otherwise the system CAs.
+OIDC_VERIFY_SSL = env("OIDC_CA_BUNDLE", "") or True
+# After sign-in, only https "next" URLs are followed.
+OIDC_REDIRECT_REQUIRE_HTTPS = True
 # Re-validate the Keycloak session (and re-sync roles) every 5 minutes.
 OIDC_RENEW_ID_TOKEN_EXPIRY_SECONDS = 300
 OIDC_EXEMPT_URLS = ["accounts:login", "accounts:logout", "accounts:logged_out", "core:healthz"]
@@ -238,14 +249,34 @@ OIDC_EXEMPT_URLS = ["accounts:login", "accounts:logout", "accounts:logged_out", 
 # ---------------------------------------------------------------------------
 # Sessions: server-side (database), 1 hour of inactivity, gone when the
 # browser closes. Django rotates the session key at login (no fixation).
+# Cookies are Secure (HTTPS only) with the "__Host-" prefix: the browser then
+# also guarantees they are host-only, path "/", and never set over HTTP.
 # ---------------------------------------------------------------------------
-SESSION_COOKIE_NAME = "bp_session"
+SESSION_COOKIE_SECURE = env_bool("DJANGO_SECURE_COOKIES", True)
+CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
+SESSION_COOKIE_NAME = "__Host-bp_session" if SESSION_COOKIE_SECURE else "bp_session"
+CSRF_COOKIE_NAME = "__Host-csrftoken" if SESSION_COOKIE_SECURE else "csrftoken"
 SESSION_COOKIE_AGE = int(env("SESSION_IDLE_SECONDS", "3600"))
 SESSION_SAVE_EVERY_REQUEST = True       # sliding inactivity timeout
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True
-# Set to true once HTTPS is in place (Phase 4, Caddy).
-SESSION_COOKIE_SECURE = env_bool("DJANGO_SECURE_COOKIES", False)
-CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
+
+# ---------------------------------------------------------------------------
+# HTTPS behind the Caddy reverse proxy (Phase 4)
+#
+# Caddy terminates TLS and sets X-Forwarded-Proto itself (it ignores any value
+# sent by the browser). The app port is not published, so only containers on
+# the private Docker network - in practice Caddy - can reach Django, which is
+# what makes trusting this header safe.
+# ---------------------------------------------------------------------------
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+USE_X_FORWARDED_HOST = False            # Caddy forwards the original Host header unchanged
+SECURE_SSL_REDIRECT = env_bool("DJANGO_SSL_REDIRECT", True)   # defence in depth; Caddy redirects first
+SECURE_REDIRECT_EXEMPT = [r"^healthz/$"]  # internal container healthcheck (plain HTTP, no data)
+SECURE_HSTS_SECONDS = int(env("DJANGO_HSTS_SECONDS", str(365 * 24 * 3600)))
+SECURE_HSTS_INCLUDE_SUBDOMAINS = False  # only this host; never commit other *.localhost names
+SECURE_HSTS_PRELOAD = False
+#: Audit log client IP: take it from Caddy's X-Forwarded-For (see apps.audit.services).
+BLUEPORTAL_TRUST_PROXY_CLIENT_IP = env_bool("BLUEPORTAL_TRUST_PROXY_CLIENT_IP", True)
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
@@ -268,7 +299,7 @@ USE_TZ = True
 
 
 # ---------------------------------------------------------------------------
-# Static files (served by WhiteNoise; Caddy fronts the app from Phase 4)
+# Static files (served by WhiteNoise inside the app; Caddy compresses and proxies)
 # ---------------------------------------------------------------------------
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
@@ -279,8 +310,8 @@ STORAGES = {
 
 
 # ---------------------------------------------------------------------------
-# Security headers. HTTPS-only settings (SECURE_SSL_REDIRECT, secure cookies,
-# HSTS) are enabled in Phase 4, when Caddy terminates TLS.
+# Security headers (HTTPS-only settings are in the "HTTPS behind the Caddy
+# reverse proxy" section above).
 # ---------------------------------------------------------------------------
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = "same-origin"

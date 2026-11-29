@@ -102,7 +102,19 @@ Official summary: `CRC OK`, `count OK`. Schema: 6 tables + 2 views, nothing extr
 Import time on the development laptop: about 2 min 48 s. Re-validated after the Phase 2
 changes with the same result.
 
-## 6. How Django connects
+## 6. Network access (Phase 4)
+
+MySQL is **not published on the host** any more. Only containers on the private Docker network
+(the app, Keycloak, the tests, and the database scripts via `docker compose exec`) can reach
+`mysql:3306`. For a local database GUI (DBeaver, MySQL Workbench), start MySQL with the optional
+override, which publishes it on `127.0.0.1` only:
+
+```powershell
+docker compose -f docker-compose.yml -f compose.db-port.yml up -d mysql   # GUI access on
+docker compose up -d mysql                                                 # back to no host port
+```
+
+## 6a. How Django connects
 
 `app/blueportal/settings.py` defines two database aliases, both using `blueportal_app` on host
 `mysql` (the Compose service name), port 3306:

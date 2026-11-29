@@ -3,7 +3,7 @@
   "displayName": "BluePortal",
   "displayNameHtml": "<strong>BluePortal</strong> HR Portal",
   "enabled": true,
-  "sslRequired": "external",
+  "sslRequired": "all",
   "registrationAllowed": false,
   "resetPasswordAllowed": false,
   "rememberMe": false,
@@ -67,19 +67,17 @@
       "serviceAccountsEnabled": false,
       "frontchannelLogout": false,
       "consentRequired": false,
-      "rootUrl": "http://localhost:${BLUEPORTAL_APP_PUBLIC_PORT}",
+      "rootUrl": "${BLUEPORTAL_PUBLIC_URL}",
       "baseUrl": "/",
       "redirectUris": [
-        "http://localhost:${BLUEPORTAL_APP_PUBLIC_PORT}/oidc/callback/",
-        "http://127.0.0.1:${BLUEPORTAL_APP_PUBLIC_PORT}/oidc/callback/"
+        "${BLUEPORTAL_PUBLIC_URL}/oidc/callback/"
       ],
       "webOrigins": [
-        "http://localhost:${BLUEPORTAL_APP_PUBLIC_PORT}",
-        "http://127.0.0.1:${BLUEPORTAL_APP_PUBLIC_PORT}"
+        "${BLUEPORTAL_PUBLIC_URL}"
       ],
       "attributes": {
         "pkce.code.challenge.method": "S256",
-        "post.logout.redirect.uris": "http://localhost:${BLUEPORTAL_APP_PUBLIC_PORT}/accounts/logged-out/##http://127.0.0.1:${BLUEPORTAL_APP_PUBLIC_PORT}/accounts/logged-out/"
+        "post.logout.redirect.uris": "${BLUEPORTAL_PUBLIC_URL}/accounts/logged-out/"
       },
       "fullScopeAllowed": true,
       "protocolMappers": [

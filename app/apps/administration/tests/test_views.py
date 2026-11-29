@@ -1,4 +1,4 @@
-from django.test import Client
+from apps.core.testing import SecureClient
 
 from apps.accounts.roles import Role
 from apps.accounts.services import create_portal_user
@@ -39,7 +39,7 @@ class AdministrationTests(HRTestCase):
         self.assertTrue(AuditEvent.objects.filter(action="user_access.disable", target="emp.georgi",
                                                   actor_username="viewer.admin").exists())
         # The disabled user's existing session stops working immediately.
-        victim = Client()
+        victim = SecureClient()
         sign_in(victim, self.employee)
         self.assertEqual(victim.get("/employees/").status_code, 302)
         self.client.post(f"/administration/users/{self.employee.pk}/access/", {"action": "enable"})
@@ -57,7 +57,7 @@ class AdministrationTests(HRTestCase):
     def test_access_change_requires_post_and_csrf(self):
         url = f"/administration/users/{self.employee.pk}/access/"
         self.assertEqual(self.client.get(url).status_code, 405)
-        csrf_client = Client(enforce_csrf_checks=True)
+        csrf_client = SecureClient(enforce_csrf_checks=True)
         sign_in(csrf_client, self.viewer)
         self.assertEqual(csrf_client.post(url, {"action": "disable"}).status_code, 403)
         self.employee.refresh_from_db()

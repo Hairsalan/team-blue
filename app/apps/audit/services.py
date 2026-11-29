@@ -1,7 +1,9 @@
 """Single entry point for writing audit events."""
 
+import ipaddress
 import logging
 
+from django.conf import settings
 from django.db import DatabaseError
 
 from .models import AuditEvent
@@ -12,9 +14,28 @@ Category = AuditEvent.Category
 Outcome = AuditEvent.Outcome
 
 
+def _valid_ip(value):
+    try:
+        return str(ipaddress.ip_address(value.strip()))
+    except (ValueError, AttributeError):
+        return None
+
+
 def _client_ip(request):
-    # Direct connections only until Caddy (Phase 4) adds a trusted proxy header.
-    return request.META.get("REMOTE_ADDR") or None
+    """The browser's IP address.
+
+    Behind Caddy, REMOTE_ADDR is Caddy's container address. Caddy replaces any
+    client-supplied X-Forwarded-For with the real client address (it trusts no
+    upstream proxies), and only Caddy can reach the app, so the right-most entry
+    is the address Caddy saw. Anything malformed falls back to REMOTE_ADDR.
+    """
+    if getattr(settings, "BLUEPORTAL_TRUST_PROXY_CLIENT_IP", False):
+        forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "")
+        if forwarded:
+            ip = _valid_ip(forwarded.split(",")[-1])
+            if ip:
+                return ip
+    return _valid_ip(request.META.get("REMOTE_ADDR", ""))
 
 
 def record(*, category, action, outcome=Outcome.SUCCESS, request=None, actor=None, actor_username="",

@@ -12,6 +12,8 @@
 *.p12
 *.pfx
 secrets/
+# Exported public root certificate of Caddy's local CA (machine-specific).
+/certs/
 
 # ---- Database data, dumps, and backups ------------------------
 # The employees sample data lives in a separate clone of

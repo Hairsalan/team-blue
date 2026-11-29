@@ -1,0 +1,13 @@
+# =============================================================
+# OPTIONAL: publish MySQL on 127.0.0.1 for a local database GUI
+# (DBeaver, MySQL Workbench). Not needed by BluePortal itself.
+#
+#   docker compose -f docker-compose.yml -f compose.db-port.yml up -d mysql
+#
+# Return to the default (no host port):
+#   docker compose up -d mysql
+# =============================================================
+services:
+  mysql:
+    ports:
+      - "127.0.0.1:${MYSQL_HOST_PORT:-3306}:3306"

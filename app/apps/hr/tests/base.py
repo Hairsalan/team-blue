@@ -19,6 +19,7 @@ from django.db import connections
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
+from apps.core.testing import SecureClient
 from apps.hr.models import CURRENT_TO_DATE as NOW
 from apps.hr.models import Department, DepartmentAssignment, DepartmentManager, Employee, Salary, Title
 
@@ -126,6 +127,7 @@ class HRTestCase(TestCase):
     """
 
     databases = {"default", "employees"}
+    client_class = SecureClient  # requests arrive over HTTPS via Caddy, as in production
 
     @classmethod
     def setUpTestData(cls):

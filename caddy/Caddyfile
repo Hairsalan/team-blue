@@ -1,0 +1,66 @@
+# =============================================================
+# BluePortal - Caddy reverse proxy (the only browser-facing service)
+# =============================================================
+# https://blueportal.localhost      -> Django application (app:8000)
+# https://sso.blueportal.localhost  -> Keycloak            (keycloak:8080)
+# http://...                        -> 308 redirect to https (automatic)
+#
+# Certificates come from Caddy's own local certificate authority (no internet,
+# no public CA). Its PUBLIC root certificate is exported to ./certs by the
+# "caddy-ca-export" service, so Windows and the app container can trust it.
+# =============================================================
+
+{
+	# Every site uses the local CA ("tls internal"); nothing is requested from the internet.
+	local_certs
+	# Never try to modify the container's trust store.
+	skip_install_trust
+	# No admin API listening inside the container.
+	admin off
+	servers {
+		# HTTP/1.1 and HTTP/2 over TLS (no HTTP/3/UDP published).
+		protocols h1 h2
+	}
+}
+
+(common) {
+	encode zstd gzip
+	header {
+		-Server
+		# Defaults only: the applications' own (stricter) headers win.
+		?Strict-Transport-Security "max-age=31536000"
+		?X-Content-Type-Options "nosniff"
+	}
+	# Access log. Cookie/Set-Cookie/Authorization values are redacted by Caddy by
+	# default; these filters also drop OIDC secrets from logged URLs: one-time
+	# authorization codes, the ID token sent at sign-out, and session states.
+	log {
+		output stdout
+		format filter {
+			wrap console
+			fields {
+				request>uri query {
+					delete code
+					delete id_token_hint
+					delete session_state
+					delete session_code
+				}
+				request>headers>Referer delete
+				# Redirects to the callback / logout carry the same secrets.
+				resp_headers>Location delete
+			}
+		}
+	}
+}
+
+{$BLUEPORTAL_HOST:blueportal.localhost} {
+	import common
+	# Caddy sets X-Forwarded-For/-Proto/-Host itself and ignores any such
+	# headers sent by the client (it trusts no upstream proxies).
+	reverse_proxy app:8000
+}
+
+{$KEYCLOAK_HOST:sso.blueportal.localhost} {
+	import common
+	reverse_proxy keycloak:8080
+}
