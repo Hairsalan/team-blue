@@ -8,17 +8,20 @@
 #   keycloak         - Keycloak identity provider, OpenID Connect SSO (Phase 3)
 #   app              - BluePortal Django 5.2 application (Phase 2)
 #   tests            - automated test suite, run on demand (Phase 2)
-# Jenkins is added in a later phase.
+#   jenkins          - Jenkins CI/CD controller, profile "ci", on demand (Phase 6)
+#   jenkins-agent    - Jenkins build/deploy agent with Docker access, profile "ci" (Phase 6)
 #
-# Browser URLs:  https://blueportal.localhost       (BluePortal)
-#                https://sso.blueportal.localhost   (Keycloak sign-in and admin console)
-# Port 80 only redirects to HTTPS. The app, Keycloak and MySQL ports are not
-# published on the host (see compose.db-port.yml for optional MySQL access).
+# Browser URLs:  https://blueportal.localhost         (BluePortal)
+#                https://sso.blueportal.localhost     (Keycloak sign-in and admin console)
+#                https://jenkins.blueportal.localhost (Jenkins, only while the "ci" profile runs)
+# Port 80 only redirects to HTTPS. The app, Keycloak, Jenkins and MySQL ports
+# are not published on the host (see compose.db-port.yml for optional MySQL access).
 #
 # Usage (from the project folder, in PowerShell):
 #   docker compose up -d --build     # build and start everything
 #   docker compose ps                # status (wait for "healthy")
 #   docker compose run --rm tests    # run the automated tests
+#   docker compose --profile ci up -d   # also start Jenkins (controller + agent)
 #   docker compose stop              # stop, keeps data
 # See README.md for all commands.
 # =============================================================
@@ -32,6 +35,7 @@ services:
     environment:
       BLUEPORTAL_HOST: ${BLUEPORTAL_HOST:-blueportal.localhost}
       KEYCLOAK_HOST: ${KEYCLOAK_HOST:-sso.blueportal.localhost}
+      JENKINS_HOST: ${JENKINS_HOST:-jenkins.blueportal.localhost}
     ports:
       # Bound to 127.0.0.1 only. Port 80 exists only to redirect to HTTPS.
       - "127.0.0.1:80:80"
@@ -55,8 +59,10 @@ services:
       retries: 24
 
   caddy-ca-export:
-    # One-shot helper: publishes ONLY the public root certificate (no keys) to ./certs,
-    # where Windows (trust-local-ca.ps1) and the app container read it.
+    # One-shot helper: publishes ONLY the public root certificate (no keys) to
+    #   ./certs     - for Windows (trust-local-ca.ps1) and the live check scripts
+    #   ca_certs    - a named volume for containers (app, Jenkins), independent of
+    #                 the project folder, so the Jenkins agent can deploy the app too
     image: caddy:2.11.9-alpine
     depends_on:
       caddy:
@@ -64,11 +70,13 @@ services:
     volumes:
       - caddy_data:/data:ro
       - ./certs:/export
+      - ca_certs:/ca-certs
     entrypoint: ["sh", "-c"]
     command:
       - >-
         cp /data/caddy/pki/authorities/local/root.crt /export/blueportal-local-ca.crt &&
-        chmod 644 /export/blueportal-local-ca.crt &&
+        cp /data/caddy/pki/authorities/local/root.crt /ca-certs/blueportal-local-ca.crt &&
+        chmod 644 /export/blueportal-local-ca.crt /ca-certs/blueportal-local-ca.crt &&
         echo "Exported Caddy local root CA certificate to ./certs/blueportal-local-ca.crt"
     restart: "no"
 
@@ -137,6 +145,9 @@ services:
       BLUEPORTAL_DEMO_EMPLOYEE_PASSWORD: ${BLUEPORTAL_DEMO_EMPLOYEE_PASSWORD:?Set BLUEPORTAL_DEMO_EMPLOYEE_PASSWORD in .env}
       BLUEPORTAL_DEMO_HR_PASSWORD: ${BLUEPORTAL_DEMO_HR_PASSWORD:?Set BLUEPORTAL_DEMO_HR_PASSWORD in .env}
       BLUEPORTAL_DEMO_ADMIN_PASSWORD: ${BLUEPORTAL_DEMO_ADMIN_PASSWORD:?Set BLUEPORTAL_DEMO_ADMIN_PASSWORD in .env}
+      # Jenkins OpenID Connect client (Phase 6): realm import and setup-jenkins-client.sh.
+      JENKINS_OIDC_CLIENT_SECRET: ${JENKINS_OIDC_CLIENT_SECRET:?Set JENKINS_OIDC_CLIENT_SECRET in .env (run scripts/new-env.ps1)}
+      JENKINS_PUBLIC_URL: https://${JENKINS_HOST:-jenkins.blueportal.localhost}
     volumes:
       # Version-controlled realm definition, imported automatically on first start.
       - ./keycloak/realm:/opt/keycloak/data/import:ro
@@ -153,7 +164,11 @@ services:
       start_period: 900s
 
   app:
-    build: ./app
+    build:
+      context: ./app
+      # The realm definition (no secrets) is baked into the image, see app/Dockerfile.
+      additional_contexts:
+        realm: ./keycloak/realm
     image: blueportal-app:dev
     restart: unless-stopped
     depends_on:
@@ -188,13 +203,13 @@ services:
       DOCUMENT_MAX_UPLOAD_MB: ${DOCUMENT_MAX_UPLOAD_MB:-10}
       # Root, test-user, Keycloak-admin and demo passwords are deliberately NOT given to the app.
     # No host port: browsers reach the app only through Caddy (HTTPS).
+    # Named volumes only (no bind mounts): the container is the same whether
+    # it is deployed from this folder or by the Jenkins agent (Phase 6).
     volumes:
       # Private HR document files: mounted ONLY here, never served by Caddy or by URL.
       - document_data:/var/lib/blueportal/documents
-      # Realm file, read-only: lets "manage.py verify_identity_mappings" check demo mappings.
-      - ./keycloak/realm:/opt/blueportal/keycloak:ro
       # Public root certificate of Caddy's local CA (no private keys), read-only.
-      - ./certs:/etc/blueportal/certs:ro
+      - ca_certs:/etc/blueportal/certs:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz/', timeout=4)"]
       interval: 15s
@@ -205,8 +220,12 @@ services:
   tests:
     # Runs only on demand:  docker compose run --rm tests
     profiles: ["test"]
-    build: ./app
-    image: blueportal-app:dev
+    build:
+      context: ./app
+      additional_contexts:
+        realm: ./keycloak/realm
+    # The Jenkins pipeline tests its freshly built candidate image here.
+    image: ${BLUEPORTAL_TEST_IMAGE:-blueportal-app:dev}
     depends_on:
       mysql:
         condition: service_healthy
@@ -220,12 +239,102 @@ services:
       BLUEPORTAL_TEST_DB_PASSWORD: ${BLUEPORTAL_TEST_DB_PASSWORD:?Set BLUEPORTAL_TEST_DB_PASSWORD in .env (run scripts/new-env.ps1)}
       # Tests never contact Keycloak: token/userinfo calls are simulated.
       BLUEPORTAL_OIDC_CLIENT_SECRET: test-only-client-secret
-    volumes:
-      - ./keycloak/realm:/opt/blueportal/keycloak:ro
     command: ["python", "manage.py", "test", "--settings=blueportal.settings_test", "--noinput", "-v", "2"]
+
+  jenkins:
+    # Jenkins CI/CD controller (Phase 6). NOT started by "docker compose up -d";
+    # start it when needed:   docker compose --profile ci up -d
+    # Browser: https://jenkins.blueportal.localhost (through Caddy only).
+    profiles: ["ci"]
+    build: ./jenkins/controller
+    image: blueportal-jenkins:2.580.3
+    restart: unless-stopped
+    depends_on:
+      keycloak:
+        condition: service_healthy
+      caddy-ca-export:
+        condition: service_completed_successfully
+    environment:
+      JENKINS_PUBLIC_URL: https://${JENKINS_HOST:-jenkins.blueportal.localhost}
+      KEYCLOAK_ISSUER: https://${KEYCLOAK_HOST:-sso.blueportal.localhost}/realms/blueportal
+      # "oidc" = Keycloak SSO + break-glass account; "local" = recovery, break-glass only.
+      JENKINS_SECURITY_MODE: ${JENKINS_SECURITY_MODE:-oidc}
+      JENKINS_RECOVERY_USER: ${JENKINS_RECOVERY_USER:-jenkins-recovery}
+      BLUEPORTAL_GIT_URL: ${BLUEPORTAL_GIT_URL:-https://github.com/Hairsalan/team-blue.git}
+      BLUEPORTAL_GIT_BRANCH: ${BLUEPORTAL_GIT_BRANCH:-main}
+      JENKINS_POLL_SCHEDULE: ${JENKINS_POLL_SCHEDULE:-H/2 * * * *}
+      GITHUB_READONLY_USER: ${GITHUB_READONLY_USER:-x-access-token}
+      JAVA_OPTS: >-
+        -Xms256m -Xmx768m
+        -Djenkins.install.runSetupWizard=false
+    # Secrets as files in /run/secrets (not environment variables).
+    secrets:
+      - jenkins_oidc_client_secret
+      - jenkins_recovery_password
+      - github_readonly_token
+    # No host port: browsers reach Jenkins only through Caddy (HTTPS).
+    volumes:
+      - jenkins_home:/var/jenkins_home
+      - jenkins_agent_secret:/var/lib/jenkins-agent-secret
+      - ca_certs:/etc/blueportal/certs:ro
+    mem_limit: 1536m
+    cpus: 2
+    healthcheck:
+      # /whoAmI answers without signing in once Jenkins (and JCasC) is fully up.
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8080/whoAmI/api/json"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 180s
+
+  jenkins-agent:
+    # The only place pipeline steps run (Phase 6). It has the Docker socket,
+    # which is equivalent to root on the Docker host; the Jenkins controller
+    # has none. Only the "blueportal-pipeline" job may use this agent.
+    profiles: ["ci"]
+    build: ./jenkins/agent
+    image: blueportal-jenkins-agent:3396
+    restart: unless-stopped
+    depends_on:
+      jenkins:
+        condition: service_healthy
+    environment:
+      JENKINS_URL: http://jenkins:8080/
+      JENKINS_AGENT_NAME: blueportal-docker
+      JENKINS_WEB_SOCKET: "true"
+      JENKINS_AGENT_WORKDIR: /home/jenkins/agent
+      JAVA_OPTS: -Xmx256m
+    # Docker Desktop's socket is owned by root:root (0660) inside containers.
+    group_add:
+      - "0"
+    # The deployment reads the same configuration as "docker compose" on the host.
+    secrets:
+      - blueportal_env
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - jenkins_agent_secret:/var/lib/jenkins-agent-secret:ro
+      - jenkins_agent_work:/home/jenkins/agent
+      - ca_certs:/etc/blueportal/certs:ro
+    mem_limit: 768m
+    cpus: 2
 
 volumes:
   mysql_data:
   caddy_data:
   caddy_config:
   document_data:      # HR document files (Phase 5); metadata is in MySQL "blueportal"
+  ca_certs:           # PUBLIC root certificate of Caddy's local CA only (Phase 6)
+  jenkins_home:       # Jenkins configuration, build history and test reports (Phase 6)
+  jenkins_agent_secret:  # agent connection secret, written by the controller (Phase 6)
+  jenkins_agent_work: # agent workspaces (Phase 6)
+
+# Phase 6: secrets for the Jenkins containers, mounted as files in /run/secrets.
+secrets:
+  jenkins_oidc_client_secret:
+    environment: JENKINS_OIDC_CLIENT_SECRET
+  jenkins_recovery_password:
+    environment: JENKINS_RECOVERY_PASSWORD
+  github_readonly_token:
+    environment: GITHUB_READONLY_TOKEN
+  blueportal_env:
+    file: ./.env

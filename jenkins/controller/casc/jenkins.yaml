@@ -1,0 +1,90 @@
+# =============================================================
+# BluePortal Jenkins - configuration as code (shared by both security modes)
+# =============================================================
+# The security realm and permissions are in security-oidc.yaml (normal) or
+# security-local.yaml (recovery), chosen by start-jenkins.sh.
+# ${...} values are filled in by JCasC from the container environment.
+# =============================================================
+jenkins:
+  systemMessage: >-
+    BluePortal CI/CD. Sign in with your BluePortal (Keycloak) account.
+    Builds run only on the dedicated Docker agent; this controller runs none.
+  # The controller itself never executes builds (it has no Docker access).
+  numExecutors: 0
+  mode: EXCLUSIVE
+  # Inbound agents connect over WebSocket through the Jenkins HTTP port;
+  # the separate TCP agent port stays closed.
+  slaveAgentPort: -1
+  markupFormatter: plainText
+  disableRememberMe: true
+  # CSRF protection with Jenkins' standard crumb issuer.
+  crumbIssuer: "standard"
+  nodes:
+    - permanent:
+        name: "blueportal-docker"
+        nodeDescription: >-
+          Docker build and deployment agent (container "jenkins-agent"). Has the
+          Docker socket; accepts ONLY the blueportal-pipeline job.
+        labelString: "blueportal-docker"
+        mode: EXCLUSIVE
+        numExecutors: 1
+        remoteFS: "/home/jenkins/agent"
+        launcher:
+          inbound:
+            webSocket: true
+        retentionStrategy: "always"
+        nodeProperties:
+          # Only the BluePortal pipeline may run on the Docker-capable agent.
+          # Pipeline steps reach the queue as "<job>/part of <display name> #<n>",
+          # so the pattern is anchored on the top-level job name plus that suffix.
+          - jobRestrictionProperty:
+              jobRestriction:
+                regexNameRestriction:
+                  regexExpression: "^blueportal-pipeline/part of .+$"
+                  checkShortName: false
+
+unclassified:
+  location:
+    url: "${JENKINS_PUBLIC_URL}/"
+  timestamper:
+    allPipelines: true
+
+security:
+  # Job DSL scripts below are trusted configuration; any other Job DSL use is sandboxed.
+  globalJobDslSecurityConfiguration:
+    useScriptSecurity: true
+
+jobs:
+  - script: |
+      // The CI/CD pipeline: Jenkinsfile from the repository's main branch.
+      def credentialsId = '${BLUEPORTAL_GIT_CREDENTIALS_ID:-}'
+      pipelineJob('blueportal-pipeline') {
+        displayName('BluePortal CI/CD')
+        description('Checkout, validation, automated tests, Docker image build, deployment and HTTPS health check of BluePortal. Source: ${BLUEPORTAL_GIT_URL} (branch ${BLUEPORTAL_GIT_BRANCH}), pipeline defined in the repository Jenkinsfile. Polls GitHub every ~2 minutes; "Build Now" starts it manually.')
+        properties {
+          pipelineTriggers {
+            triggers {
+              pollSCM {
+                scmpoll_spec('${JENKINS_POLL_SCHEDULE}')
+              }
+            }
+          }
+        }
+        definition {
+          cpsScm {
+            scm {
+              git {
+                remote {
+                  url('${BLUEPORTAL_GIT_URL}')
+                  if (credentialsId) {
+                    credentials(credentialsId)
+                  }
+                }
+                branch('*/${BLUEPORTAL_GIT_BRANCH}')
+              }
+            }
+            scriptPath('Jenkinsfile')
+            lightweight(true)
+          }
+        }
+      }

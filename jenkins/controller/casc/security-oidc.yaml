@@ -1,0 +1,63 @@
+# =============================================================
+# Normal mode: Keycloak single sign-on (OpenID Connect) + break-glass account
+# =============================================================
+# Keycloak realm "blueportal", confidential client "jenkins" (code flow + PKCE).
+# Jenkins reads the provider's endpoints and issuer from the discovery document
+# over HTTPS (verified against the BluePortal local CA) and validates every ID
+# token's signature, issuer, audience (= client "jenkins"), expiry and nonce.
+#
+# Jenkins permissions come ONLY from the Keycloak CLIENT roles of "jenkins"
+# (claim "jenkins_roles"), never from BluePortal's own roles:
+#   jenkins-admin      -> Jenkins administrator              (admin.demo)
+#   jenkins-developer  -> read, build, cancel, see results   (hr.demo)
+#   no Jenkins role    -> no access at all                   (employee.demo)
+# =============================================================
+jenkins:
+  securityRealm:
+    oic:
+      clientId: "jenkins"
+      clientSecret: "${readFile:/run/secrets/jenkins_oidc_client_secret}"
+      serverConfiguration:
+        wellKnown:
+          wellKnownOpenIDConfigurationUrl: "${KEYCLOAK_ISSUER}/.well-known/openid-configuration"
+          scopesOverride: "openid profile email"
+      userNameField: "preferred_username"
+      fullNameFieldName: "name"
+      emailFieldName: "email"
+      groupsFieldName: "jenkins_roles"
+      # Signing out of Jenkins also ends the Keycloak session (single sign-out).
+      logoutFromOpenidProvider: true
+      postLogoutRedirectUrl: "${JENKINS_PUBLIC_URL}/OicLogout"
+      rootURLFromRequest: false
+      disableSslVerification: false
+      properties:
+        - pkce
+        # Break-glass account: works even when Keycloak is down. Sign in with
+        # the username/password form at https://jenkins.blueportal.localhost/login
+        # (Jenkins posts it to /securityRealm/escapeHatch). Stored only as a
+        # bcrypt hash; every attempt is slowed down by 1-2 s against guessing.
+        - escapeHatch:
+            username: "${JENKINS_RECOVERY_USER}"
+            secret: "${readFile:/run/secrets/jenkins_recovery_password}"
+            group: "jenkins-admin"
+
+  authorizationStrategy:
+    globalMatrix:
+      entries:
+        - group:
+            name: "jenkins-admin"
+            permissions:
+              - "Overall/Administer"
+        - group:
+            name: "jenkins-developer"
+            permissions:
+              - "Overall/Read"
+              - "View/Read"
+              - "Job/Read"
+              - "Job/Build"
+              - "Job/Cancel"
+              - "Job/Workspace"
+        # Deliberately absent: anonymous and "authenticated" get nothing, so a
+        # signed-in Keycloak user without a Jenkins role (employee.demo) is refused.
+        # Developers cannot configure/create jobs or use Replay, so they cannot
+        # change what runs on the Docker agent.

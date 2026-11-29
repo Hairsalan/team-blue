@@ -41,5 +41,21 @@ RUN DJANGO_SECRET_KEY=build-only-not-a-secret \
     BLUEPORTAL_OIDC_CLIENT_SECRET=build-only-not-a-secret \
     python manage.py collectstatic --noinput
 
+# Version-controlled Keycloak realm definition (placeholders only, no secrets),
+# used by "manage.py verify_identity_mappings" and the realm tests. Baked in from
+# the extra build context "realm" (= keycloak/realm), so the container needs no
+# bind mount and any Docker client can deploy it, including the Jenkins agent.
+COPY --from=realm blueportal-realm.json /opt/blueportal/keycloak/blueportal-realm.json
+
+# Build identification (Phase 6). Kept last, so a new value never invalidates
+# the cached layers above. Shown in the page footer; "local" for developer builds.
+ARG BLUEPORTAL_BUILD=local
+ARG GIT_COMMIT=unknown
+ENV BLUEPORTAL_BUILD=${BLUEPORTAL_BUILD}
+LABEL org.opencontainers.image.title="BluePortal" \
+      org.opencontainers.image.source="https://github.com/Hairsalan/team-blue" \
+      org.opencontainers.image.revision="${GIT_COMMIT}" \
+      org.opencontainers.image.version="${BLUEPORTAL_BUILD}"
+
 EXPOSE 8000
 CMD ["sh", "/app/docker/entrypoint.sh"]

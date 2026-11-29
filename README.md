@@ -5,12 +5,13 @@ university enterprise systems project. It is designed as a **modular monolith**:
 one Django application made of clearly separated modules, backed by MySQL, secured
 with Keycloak single sign-on, served over HTTPS by Caddy, and built and deployed by Jenkins.
 
-> **Current status: Phase 5 complete.** Employees submit and follow **HR requests**; HR triages,
-> assigns, responds (with internal notes) and resolves them. HR publishes **documents** (PDF/DOCX)
-> to all employees or HR only; every download is authorized by Django and audited. Everything runs
-> over HTTPS (<https://blueportal.localhost>) with Keycloak single sign-on. 230 automated tests,
-> 60 live sign-in/HTTPS checks and 59 live workflow checks pass. (BluePortal does **not** use
-> Active Directory; the demo users live in Keycloak.)
+> **Current status: Phase 6 complete.** **Jenkins** (<https://jenkins.blueportal.localhost>, Keycloak
+> single sign-on) watches the GitHub repository and runs the pipeline **Checkout → Validation →
+> Automated tests → Build → Deploy → Health check** for every new commit on `main`. Builds run on a
+> dedicated Docker agent; failed tests never reach deployment, and a failed deployment is rolled back.
+> Phase 5 brought HR requests and the document repository. 238 automated tests, 60 live
+> sign-in/HTTPS checks, 59 live workflow checks and 38 live Jenkins checks pass. (BluePortal does
+> **not** use Active Directory; the demo users live in Keycloak.)
 
 ---
 
@@ -25,16 +26,18 @@ with Keycloak single sign-on, served over HTTPS by Caddy, and built and deployed
 7. [Trusting the local HTTPS certificate (Windows)](#trusting-the-local-https-certificate-windows)
 8. [Signing in: demo accounts](#signing-in-demo-accounts)
 9. [Roles and permissions](#roles-and-permissions)
-10. [URLs](#urls)
-11. [Keycloak administration](#keycloak-administration)
-12. [Everyday commands](#everyday-commands)
-13. [Automated tests](#automated-tests)
-14. [Upgrading an existing Phase 3 installation](#upgrading-an-existing-phase-3-installation)
-15. [Resetting (destructive)](#resetting-destructive)
-16. [Troubleshooting](#troubleshooting)
-17. [Security notes](#security-notes)
-18. [Roadmap](#roadmap)
-19. [Data source and licence](#data-source-and-licence)
+10. [HR requests and documents](#hr-requests-and-documents)
+11. [URLs](#urls)
+12. [Keycloak administration](#keycloak-administration)
+13. [Jenkins CI/CD](#jenkins-cicd)
+14. [Everyday commands](#everyday-commands)
+15. [Automated tests](#automated-tests)
+16. [Upgrading an existing installation](#upgrading-an-existing-installation)
+17. [Resetting (destructive)](#resetting-destructive)
+18. [Troubleshooting](#troubleshooting)
+19. [Security notes](#security-notes)
+20. [Roadmap](#roadmap)
+21. [Data source and licence](#data-source-and-licence)
 
 ---
 
@@ -53,8 +56,8 @@ with Keycloak single sign-on, served over HTTPS by Caddy, and built and deployed
 | 9 | HR document repository with access restrictions | 5 | **Done** |
 | 10 | Audit logging of important user and administrative actions | 3–5 | **Done** (sign-ins, sensitive data, access changes, tickets, documents) |
 | 11 | GitHub repository integration | 0 | **Done** (`Hairsalan/team-blue`) |
-| 12 | Jenkins CI/CD pipeline: automated testing, building, deployment | 6 | Planned (test suite and Docker builds ready) |
-| 13 | Jenkins authentication through Keycloak SSO (target, if practical) | 6 | Planned |
+| 12 | Jenkins CI/CD pipeline: automated testing, building, deployment | 6 | **Done** |
+| 13 | Jenkins authentication through Keycloak SSO | 6 | **Done** (with a break-glass local administrator) |
 | — | MySQL 8.4 with validated `employees` sample database | 1 | **Done** |
 
 ## Technology stack
@@ -70,7 +73,7 @@ with Keycloak single sign-on, served over HTTPS by Caddy, and built and deployed
 | Caching | Django's built-in database cache (no Redis) |
 | Document files | Private Docker volume `document_data` (metadata in MySQL `blueportal`) |
 | Containers | **Docker Compose** |
-| CI/CD | **Jenkins LTS** (Phase 7) |
+| CI/CD | **Jenkins 2.580.3 LTS** (JDK 21), configuration as code, plugin `oic-auth` 4.737 for Keycloak SSO, separate Docker build agent |
 
 Deliberately **not** used: Kafka, Redis, Camunda, microservices, Kubernetes (documented as future
 extensions in [docs/architecture.md](docs/architecture.md#future-extensions)).
@@ -78,18 +81,20 @@ extensions in [docs/architecture.md](docs/architecture.md#future-extensions)).
 ## Architecture overview
 
 ```
-            https://blueportal.localhost          https://sso.blueportal.localhost
- Browser ─────────────┐                     ┌──────────────────┘
-  (TLS, port 443;     ▼                     ▼
-   port 80 → 308)  ┌───────────────────────────────┐   the only service published on the host
-                   │ Caddy (local CA certificates) │   (127.0.0.1:80 and :443)
-                   └──────┬──────────────────┬─────┘
-          private Docker  │ app:8000         │ keycloak:8080
-          network         ▼                  ▼
-                   BluePortal (Django) ──HTTPS via Caddy──► Keycloak (back channel: token, keys, userinfo,
-                          │                                  │       verified against the local CA)
-                          ▼                                  ▼
-                   MySQL 8.4: employees (READ-ONLY) · blueportal · keycloak     (not published)
+     https://blueportal.localhost   https://sso.blueportal.localhost   https://jenkins.blueportal.localhost
+ Browser ─────────────┐                     ┌─────────┘                  ┌───────────┘
+  (TLS, port 443;     ▼                     ▼                            ▼
+   port 80 → 308)  ┌──────────────────────────────────────────────────────────┐ the only service published
+                   │ Caddy (local CA certificates)                            │ (127.0.0.1:80 and :443)
+                   └──────┬──────────────────┬───────────────────────┬────────┘
+          private Docker  │ app:8000         │ keycloak:8080         │ jenkins:8080   (profile "ci")
+          network         ▼                  ▼                       ▼
+                   BluePortal (Django) ─►  Keycloak  ◄─OIDC (HTTPS)─ Jenkins controller (0 executors,
+                          │   OIDC via Caddy (HTTPS)                 │  no Docker access)
+                          ▼                                          │ WebSocket
+                   MySQL 8.4: employees (READ-ONLY) ·                ▼
+                   blueportal · keycloak (not published)       Jenkins agent ── Docker socket ──► builds,
+                                                               (blueportal-pipeline only)    tests, deploys "app"
 ```
 
 Details: [docs/architecture.md](docs/architecture.md) (HTTPS, authentication and authorization
@@ -100,17 +105,25 @@ architecture, modules) and [docs/database.md](docs/database.md).
 ```
 team-blue/
 ├── README.md                    ← you are here
-├── docker-compose.yml           ← caddy, caddy-ca-export, mysql, keycloak, app, tests
+├── Jenkinsfile                  ← the CI/CD pipeline (stages call scripts/ci/*.sh)
+├── docker-compose.yml           ← caddy, caddy-ca-export, mysql, keycloak, app, tests,
+│                                  jenkins + jenkins-agent (profile "ci")
 ├── compose.db-port.yml          ← OPTIONAL: publish MySQL on 127.0.0.1 for a database GUI
 ├── .env.example                 ← configuration template (copy to .env)
 ├── caddy/Caddyfile              ← HTTPS reverse proxy configuration
 ├── certs/                       ← (generated, git-ignored) PUBLIC root certificate of the local CA
 ├── docs/                        ← architecture.md, database.md
 ├── keycloak/                    ← Keycloak image and version-controlled realm
+├── jenkins/
+│   ├── controller/              ← Jenkins image: pinned plugins, casc/*.yaml (configuration as code)
+│   └── agent/                   ← build agent image: inbound agent + Docker CLI (Compose, Buildx)
 ├── scripts/
 │   ├── new-env.ps1              ← creates/updates .env with random secrets
 │   ├── certs/trust-local-ca.ps1 ← trust / untrust the local CA for your Windows user
 │   ├── keycloak/apply-https-settings.sh ← update a realm imported before Phase 4
+│   ├── keycloak/setup-jenkins-client.sh ← add the Jenkins client to a realm imported before Phase 6
+│   ├── ci/                      ← pipeline stage scripts (validate, test, build, deploy, healthcheck, rollback)
+│   ├── jenkins/verify-jenkins.py ← live Jenkins checks (HTTPS, SSO, roles, break-glass, agent)
 │   ├── db/                      ← database scripts (run inside the MySQL container)
 │   └── sso/
 │       ├── verify-sso.py        ← live end-to-end HTTPS + sign-in test (standard-library Python)
@@ -282,6 +295,9 @@ only, never contents).
 | Document management / upload | `/documents/manage/`, `/documents/manage/upload/` | HR |
 | Keycloak sign-in pages | <https://sso.blueportal.localhost/realms/blueportal/account/> | demo users (own account page) |
 | Keycloak admin console | <https://sso.blueportal.localhost/admin/> | `kcadmin` |
+| Jenkins (while the `ci` profile runs) | <https://jenkins.blueportal.localhost> | `admin.demo` (admin), `hr.demo` (build) |
+| Jenkins pipeline | <https://jenkins.blueportal.localhost/job/blueportal-pipeline/> | same |
+| Jenkins break-glass sign-in | <https://jenkins.blueportal.localhost/login> | `jenkins-recovery` |
 | `http://...` versions of the above | redirect permanently (308) to `https://` | – |
 
 The former `http://localhost:8000` and `http://localhost:8080` addresses no longer exist.
@@ -297,6 +313,143 @@ Keycloak's own administrator (not a BluePortal user) is `kcadmin`; its password 
 
 **Link an account to an employee:** Users → user → `Employee number` (administrators only), then
 `docker compose exec app python manage.py verify_identity_mappings`.
+
+## Jenkins CI/CD
+
+Jenkins builds, tests and deploys BluePortal from GitHub
+([`Hairsalan/team-blue`](https://github.com/Hairsalan/team-blue), branch `main`). It is **not started
+by `docker compose up -d`**, so it uses no memory unless you need it.
+
+### Architecture
+
+| Container | Image | Role | Access |
+|---|---|---|---|
+| `jenkins` | `jenkins/jenkins:2.580.3-lts-jdk21` + 76 pinned plugins | Web UI, Keycloak sign-in, job configuration, build history. **0 executors**: it runs no builds. | No host port, only `https://jenkins.blueportal.localhost` through Caddy. **No Docker socket.** |
+| `jenkins-agent` | `jenkins/inbound-agent` (JDK 21) + Docker CLI, Compose, Buildx, Python 3 | Runs every pipeline step. Connects to the controller over WebSocket on the private network. | Docker socket, the agent secret (read-only), `.env` as a read-only Compose secret. Accepts **only** `blueportal-pipeline`. |
+
+Everything about Jenkins is configuration as code: [`jenkins/controller/casc/`](jenkins/controller/casc)
+defines the security realm, permissions, agent and job. No setup wizard and no clicking are needed,
+and a wrong setting stops Jenkins from starting rather than being half-applied. Data lives in the
+`jenkins_home` volume (history, test reports) and `jenkins_agent_work` (workspaces).
+
+**Why a separate agent.** Access to the Docker socket is equivalent to root on the Docker host
+(Docker Desktop's Linux VM): whoever controls it can start any container and mount any volume. So
+only the agent has it, and the agent is locked down:
+- the controller (web UI, credentials, script console) has no Docker access
+- the agent accepts only the `blueportal-pipeline` job, enforced by the job-restrictions plugin
+- HR/developers can start builds but cannot configure jobs or use *Replay*
+
+What the pipeline runs therefore comes only from the reviewed `Jenkinsfile` and `scripts/ci/` on
+`main`. Anyone who can push to `main` controls the agent, so protect that branch on GitHub.
+
+### Starting Jenkins
+
+```powershell
+docker compose --profile ci up -d          # BluePortal + Jenkins (first start: ~2-3 minutes)
+docker compose --profile ci ps             # wait for jenkins "(healthy)"
+docker compose stop jenkins-agent jenkins  # stop Jenkins only; BluePortal keeps running
+```
+
+Open <https://jenkins.blueportal.localhost> and choose **Sign in** (Keycloak, same accounts as BluePortal).
+
+### Who can do what (Keycloak client roles of client `jenkins`)
+
+| Account | Keycloak role | Jenkins permissions |
+|---|---|---|
+| `admin.demo` | `jenkins-admin` | Administrator (Overall/Administer) |
+| `hr.demo` | `jenkins-developer` | See jobs, start and cancel builds, read logs, test results and workspaces. No configuration, no Replay, no script console. |
+| `employee.demo` | none | **No access**: Jenkins answers 403 ("missing the Overall/Read permission") |
+| `jenkins-recovery` | (local break-glass account) | Administrator, also when Keycloak is down |
+
+These are **client roles of the Keycloak client `jenkins`**, sent in the token claim `jenkins_roles`.
+They are separate from BluePortal's realm roles (`employee`, `hr`, `admin`, claim `bp_roles`):
+being HR in BluePortal grants nothing in Jenkins and vice versa. To give someone Jenkins access, go
+to the Keycloak admin console → realm **blueportal** → **Users** → user → **Role mapping** →
+**Assign role** → filter by clients → `jenkins` `jenkins-developer` (or `jenkins-admin`).
+Anonymous visitors and signed-in users without a Jenkins role get no permissions at all.
+
+**Keycloak client `jenkins`:**
+- confidential client using the authorization-code flow with **PKCE (S256)**
+- redirect URI exactly `https://jenkins.blueportal.localhost/securityRealm/finishLogin`; after
+  sign-out, back to `/OicLogout`
+- no password grant
+- `fullScopeAllowed=false`, so Jenkins tokens carry only Jenkins roles
+
+Jenkins reads the endpoints and issuer from Keycloak's discovery document over HTTPS, verified
+against the local CA (imported into Jenkins' Java trust store at start-up next to the public CAs, so
+GitHub stays verified too). It checks every ID token's signature, issuer, audience (`jenkins`),
+expiry and nonce. Signing out of Jenkins also ends the Keycloak session.
+
+### Break-glass (emergency) administrator
+
+`JENKINS_RECOVERY_USER` / `JENKINS_RECOVERY_PASSWORD` in `.env` (random, generated by `new-env.ps1`):
+
+- **Keycloak is up but you cannot sign in**: go to <https://jenkins.blueportal.localhost/login>
+  and use the username/password form. The account is a Jenkins administrator; the password is
+  stored only as a bcrypt hash, and each attempt is slowed by 1-2 s.
+- **Keycloak is down or misconfigured**: set `JENKINS_SECURITY_MODE=local` in `.env` and run
+  `docker compose --profile ci up -d jenkins`. Jenkins then ignores Keycloak entirely, and only the
+  break-glass account can sign in (at `/login`). Set it back to `oidc` and run the same command when fixed.
+
+The Phase 6 set-up followed this order: Jenkins first ran in `local` mode, the break-glass sign-in
+was verified, and only then was SSO enabled.
+
+### GitHub integration
+
+- **Job**: `blueportal-pipeline` (*BluePortal CI/CD*) = *Pipeline script from SCM*:
+  `BLUEPORTAL_GIT_URL` (default `https://github.com/Hairsalan/team-blue.git`), branch `main`,
+  script path `Jenkinsfile`.
+- **Trigger**: Jenkins runs locally and GitHub cannot reach it, so there is **no webhook**. Instead
+  Jenkins **polls** GitHub every ~2 minutes (`JENKINS_POLL_SCHEDULE=H/2 * * * *`) and starts a build
+  when `main` has a new commit. **Build Now** starts one manually.
+- **Credentials**: the repository is public and needs none. If it becomes private, create a
+  fine-grained GitHub token for this one repository with **Contents: Read-only**, put it in
+  `GITHUB_READONLY_TOKEN` in `.env`, and run `docker compose --profile ci up -d jenkins`. Jenkins
+  then stores it encrypted as credential `github-readonly` and the job uses it. No token is ever
+  written into the `Jenkinsfile` or the repository.
+
+### The pipeline
+
+[`Jenkinsfile`](Jenkinsfile) runs these stages on the agent. Each one must succeed before the next
+starts; the stage logic is in [`scripts/ci/`](scripts/ci):
+
+| Stage | What happens |
+|---|---|
+| **1. Checkout** | Clones the new commit of `main`; prints commit, author and message. |
+| **2. Validation** | Checks:<br>• required files are present<br>• no `.env`/keys/certificates are tracked by Git<br>• `docker compose config` is valid<br>• every Python file and shell script parses<br>• the realm JSON is valid with placeholder-only secrets<br>• the Caddyfile is valid (`caddy validate`)<br>• MySQL, Keycloak and Caddy are healthy |
+| **3. Automated tests** | Builds the candidate image `blueportal-app:ci-<n>` and runs the **full test suite** in it through the existing `tests` service. The suite uses the isolated test databases and the restricted `blueportal_test` MySQL user, which cannot touch `employees` or `blueportal`. Results are published as a JUnit report. **Any failure stops the pipeline: nothing is built or deployed.** |
+| **4. Build** | Builds and tags the release image `blueportal-app:build-<n>`. It must have the **same image ID as the tested image**, carry the commit label, and run as the non-root user. `manage.py check --deploy` must report no warnings. |
+| **5. Deploy** | `main` only. Tags the tested image as `blueportal-app:dev`, then runs `docker compose up -d --no-deps --no-build app`. **Only the app container is replaced**, and the stage verifies that MySQL, Keycloak and Caddy were not restarted. No volume is removed (there is no `down`, and never `down -v`). The `employees` database is never imported or written; the app only migrates its own `blueportal` database. |
+| **6. Health check** | Checks that:<br>• the container is `healthy` and runs exactly the release image<br>• through Caddy over HTTPS (certificate verified), `/healthz/` answers 200 with HSTS<br>• pages require sign-in<br>• HTTP redirects to HTTPS |
+
+If **Deploy** or **Health check** fails, the previously running image is put back automatically
+(rollback) and the build is marked failed. Every build's number and commit are shown in
+BluePortal's page footer (*build Jenkins #12 (3f2a…)*), so you can see what is live.
+
+### Triggering a build and reading the results
+
+- **Automatically**: push to `main`. Within ~2 minutes the job shows a new build "Started by an SCM
+  change"; **Polling Log** on the job page shows each check.
+- **Manually**: job page → **Build Now** (`admin.demo` or `hr.demo`).
+- **Progress**: build → **Pipeline Overview** (stage graph) or **Console Output**.
+- **Test results**: build → **Tests** (all tests with durations and failure details); the job page
+  shows the test trend across builds.
+- **Deployment**: the build ends with `DEPLOYMENT SUCCESSFUL: Jenkins #<n> (<commit>) is live at
+  https://blueportal.localhost`; the BluePortal footer shows the new build number.
+
+### Demonstration: from commit to deployment
+
+1. Start everything: `docker compose --profile ci up -d`. Sign in to Jenkins as `admin.demo` and
+   open **BluePortal CI/CD**. Before the demo, make sure the last build is green and came from
+   GitHub (if not, press **Build Now** once and wait for SUCCESS).
+2. Make a visible change, for example the footer text in `app/apps/core/templates/core/base.html`.
+3. `git commit -am "Demo: footer text"` and `git push`.
+4. Within ~2 minutes Jenkins starts a build: **Started by an SCM change** (*Polling Log* shows the new commit).
+5. Watch the stages: Checkout → Validation → Automated tests (see **Tests**) → Build → Deploy → Health check.
+6. The build ends **SUCCESS** with `DEPLOYMENT SUCCESSFUL`.
+7. Reload <https://blueportal.localhost>: the change is live and the footer shows the new build number.
+8. Optional: make a test fail (e.g. change an expected value in a test), push, and show that the
+   build stops at **Automated tests**, the Tests page names the failing test, and the live site is unchanged.
 
 ## Everyday commands
 
@@ -316,16 +469,38 @@ Keycloak's own administrator (not a BluePortal user) is `kcadmin`; its password 
 | Prove each database user's isolation | `verify-app-database.sh` · `verify-test-database-user.sh` · `verify-keycloak-database-user.sh` |
 | Open a MySQL shell (no host port needed) | `docker compose exec mysql mysql -uroot -p` |
 | Optional: MySQL on 127.0.0.1 for a database GUI | `docker compose -f docker-compose.yml -f compose.db-port.yml up -d mysql` |
+| **Start Jenkins too** (controller + agent) | `docker compose --profile ci up -d` |
+| Stop only Jenkins | `docker compose stop jenkins-agent jenkins` |
+| **Live Jenkins checks** (HTTPS, SSO roles, break-glass, agent, job) | `python .\scripts\jenkins\verify-jenkins.py` (add `--build` to also start the pipeline as `hr.demo`) |
+| Jenkins logs | `docker compose logs jenkins --tail 50` · `docker compose logs jenkins-agent --tail 50` |
 | Stop (keeps all data) | `docker compose stop` |
 
 ## Automated tests
 
 ```powershell
-docker compose run --rm tests              # 230 tests, about 15 seconds
+docker compose run --rm tests              # 238 tests, about 15 seconds
 python .\scripts\sso\verify-sso.py         # 60 live sign-in and HTTPS checks
 python .\scripts\sso\verify-workflows.py   # 59 live HR-request and document checks
+python .\scripts\jenkins\verify-jenkins.py # 38 live Jenkins checks (needs: docker compose --profile ci up -d)
 ```
 
+Jenkins runs the same automated suite in every pipeline build and publishes it as a JUnit report
+(set `BLUEPORTAL_JUNIT_XML` to get the XML file outside Jenkins too).
+
+- **Phase 6 tests (8)**: the Keycloak client `jenkins` (confidential, PKCE, exact HTTPS redirect and
+  logout URLs, placeholder-only secret, no full scope, roles only in `jenkins_roles`, demo role
+  assignments: none for `employee.demo`), the JUnit report (every outcome incl. subtests), the realm
+  file baked into the image, and the build label in the footer.
+- **Live Jenkins checks (38)**:
+  - certificate and HTTPS redirect, HSTS, closed ports 8080/50000
+  - anonymous refused; break-glass sign-in works, wrong password refused, Secure + HttpOnly session cookie
+  - Keycloak sign-in with PKCE for each demo account:
+    - `admin.demo` is administrator
+    - `hr.demo` can build but not configure, administer or use the script console
+    - `employee.demo` is refused
+  - agent connected, controller has 0 executors, job reads `Jenkinsfile` from `main` with polling,
+    agent restricted to the job, no secret on the System Information page
+  - single sign-out
 - **Phase 5 tests (33)**: tickets (submission and validation, own-tickets-only lists, 404 + audited
   denial for another employee's ticket, employees cannot change status/priority/assignee or add internal
   notes, HR filters/search, assignment only to HR staff, internal notes and priority hidden from the
@@ -348,10 +523,24 @@ python .\scripts\sso\verify-workflows.py   # 59 live HR-request and document che
 
 Tests never touch real data (separate MySQL user without access to `employees` or `blueportal`).
 
-## Upgrading an existing Phase 3 installation
+## Upgrading an existing installation
 
-Keycloak keeps its realm in its database, so a realm imported before Phase 4 still allows the old
-`http://localhost:8000` URLs. After `docker compose up -d --build`, run once:
+**From Phase 5 to Phase 6 (Jenkins)**, in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\new-env.ps1   # adds JENKINS_* settings and secrets
+docker compose up -d --build        # app now uses named volumes; Caddy gets the Jenkins site
+docker compose exec keycloak bash /opt/blueportal/keycloak-scripts/setup-jenkins-client.sh
+docker compose --profile ci up -d --build                       # Jenkins controller + agent
+python .\scripts\jenkins\verify-jenkins.py
+```
+
+`setup-jenkins-client.sh` adds the `jenkins` client and its roles from the realm file. It skips
+anything that already exists, so BluePortal's client, roles and users are unchanged. It is safe to
+run again. A fresh installation imports the client automatically.
+
+**From Phase 3 (HTTPS settings).** Keycloak keeps its realm in its database, so a realm imported
+before Phase 4 still allows the old `http://localhost:8000` URLs. After `docker compose up -d --build`, run once:
 
 ```powershell
 docker compose exec keycloak bash /opt/blueportal/keycloak-scripts/apply-https-settings.sh
@@ -363,8 +552,15 @@ requests". Then trust the local certificate (above). Your `.env` gains `BLUEPORT
 
 ## Resetting (destructive)
 
-> ⚠️ `docker compose down -v` **deletes ALL data volumes** (databases, uploaded HR documents
-> **and** the local CA). Back up `document_data` first (see Everyday commands).
+> ⚠️ `docker compose down -v` **deletes ALL data volumes** (databases, uploaded HR documents,
+> Jenkins history **and** the local CA). Back up `document_data` first (see Everyday commands).
+> The Jenkins pipeline never runs `down` at all.
+
+**Reset only Jenkins** (configuration is code, so only build history is lost):
+`docker compose stop jenkins-agent jenkins`, then
+`docker compose rm -f jenkins jenkins-agent`, then
+`docker volume rm blueportal_jenkins_home blueportal_jenkins_agent_secret blueportal_jenkins_agent_work`,
+then `docker compose --profile ci up -d`.
 
 **Reset only Keycloak** (re-imports the realm with the passwords currently in `.env`):
 
@@ -392,7 +588,7 @@ Trusted Root Certification Authorities → "Caddy Local Authority").
 | A command-line tool cannot resolve `*.localhost` | Windows' resolver does not handle these names. curl resolves them itself; for other tools add `127.0.0.1 blueportal.localhost sso.blueportal.localhost` to `C:\Windows\System32\drivers\etc\hosts` (administrator). |
 | `curl` on Windows: `CERT_TRUST_REVOCATION_STATUS_UNKNOWN` | Windows' TLS library wants a revocation list, which a private CA does not publish. Use `curl --ssl-revoke-best-effort --cacert certs\blueportal-local-ca.crt https://blueportal.localhost/` (chain and host name are still verified). |
 | `port is already allocated` for 80 or 443 | Another program (IIS, Skype, another proxy) uses the port; stop it. BluePortal needs 443 (and 80 for the redirect). |
-| Keycloak page: "Invalid parameter: redirect_uri" | The realm still has pre-Phase 4 URLs: run `apply-https-settings.sh` ([upgrading](#upgrading-an-existing-phase-3-installation)). |
+| Keycloak page: "Invalid parameter: redirect_uri" | The realm still has pre-Phase 4 URLs: run `apply-https-settings.sh` ([upgrading](#upgrading-an-existing-installation)). |
 | Keycloak page: "HTTPS required" | You reached Keycloak without TLS (e.g. directly on the internal network). Always use `https://sso.blueportal.localhost`. |
 | App not starting, `caddy-ca-export` failed | `docker compose logs caddy caddy-ca-export`; the export waits for Caddy's CA, then the app starts. |
 | Sign-in loops back to the sign-in page | Use `https://blueportal.localhost` (cookies are HTTPS-only and host-bound); clear site data if you used older URLs. |
@@ -402,6 +598,17 @@ Trusted Root Certification Authorities → "Caddy Local Authority").
 | Upload refused: "Only PDF and DOCX files…" / "not a valid PDF/DOCX" / "macros are not allowed" | The file's real content is checked; save it as a normal PDF or a macro-free DOCX. |
 | Upload refused: "the maximum is 10.0 MB" (or the browser shows *413*) | Larger than `DOCUMENT_MAX_UPLOAD_MB` (Django) or 25 MB (Caddy). Compress the file or raise the limit in `.env` and run `docker compose up -d app`. |
 | Nobody can be chosen in "Assignee" | Only HR users who have signed in at least once appear. Sign in once as `hr.demo`. |
+| `https://jenkins.blueportal.localhost` shows *502 Bad Gateway* | Jenkins is not running (it is in the `ci` profile): `docker compose --profile ci up -d`, wait for `(healthy)` (~2 min). |
+| `docker compose up` says `JENKINS_OIDC_CLIENT_SECRET` must be set | Run `scripts\new-env.ps1` once (adds the Phase 6 settings), then retry. |
+| Jenkins keeps restarting | `docker compose logs jenkins`: a line `SEVERE … ConfigurationAsCode` names the wrong setting in `jenkins/controller/casc/`; JCasC refuses to start with an invalid configuration. |
+| Jenkins: "employee.demo is missing the Overall/Read permission" | Working as designed: the account has no Jenkins role. Assign `jenkins-developer` in Keycloak if it should have access. |
+| Keycloak: "Invalid parameter: redirect_uri" when signing in to Jenkins | The `jenkins` client is missing or outdated: run `setup-jenkins-client.sh` ([upgrading](#upgrading-an-existing-installation)). |
+| Cannot sign in to Jenkins at all (Keycloak broken) | Break-glass: <https://jenkins.blueportal.localhost/login> with `jenkins-recovery`, or `JENKINS_SECURITY_MODE=local` ([break-glass](#break-glass-emergency-administrator)). |
+| Build stays "Waiting for next available executor" | The agent is offline: `docker compose --profile ci up -d jenkins-agent`; `docker compose logs jenkins-agent` must show `Connected`. Other jobs are refused by the agent by design. |
+| Pipeline fails in **Validation** at "Target environment" | Start the stack first: `docker compose up -d`. |
+| Pipeline fails in **Automated tests** | Open the build's **Tests** page for the failing test; nothing was deployed. |
+| Pipeline fails in **Deploy/Health check** | It rolled back automatically; see the console output of the stage and `docker compose logs app`. |
+| A push is not picked up | Polling runs every ~2 minutes: check the job's **Polling Log**. Was the commit pushed to `main` on GitHub? Jenkins polls the repository **that the last build checked out**. After changing `BLUEPORTAL_GIT_URL`, or if the last build failed before its checkout (e.g. no `Jenkinsfile` yet), start one build with **Build Now**; polling follows from then on. |
 
 ## Security notes
 
@@ -424,6 +631,19 @@ Trusted Root Certification Authorities → "Caddy Local Authority").
   documents answer 404 and are audited; internal notes never reach employees; uploads validated by
   content and size, stored under random names in a private volume with no URL, downloaded only through
   an authorized view (`attachment`, `no-store`, sandboxing CSP); soft delete keeps an audit trail.
+- **Jenkins (Phase 6)**:
+  - **Exposure**: only through Caddy over HTTPS; no host port; the TCP agent port is disabled.
+  - **Sign-in**: Keycloak OIDC with PKCE and full token validation, TLS verification on. A separate
+    client with its own roles, so BluePortal and Jenkins permissions never mix. No access without a
+    Jenkins role, and nothing for anonymous users.
+  - **Break-glass account**: bcrypt hash, rate-limited.
+  - **Secrets**: delivered as files in `/run/secrets`, so none appear in Jenkins' environment, its
+    System Information page or any build. Nothing is in the `Jenkinsfile` or Git.
+  - **Builds**: the controller has no Docker access. Only the dedicated agent has the Docker socket,
+    and only the `blueportal-pipeline` job may run there.
+  - **Deployment**: only of `main` and only of the tested image. It replaces only the app container,
+    never removes volumes, and rolls back automatically.
+  - **Plugins**: all 76 pinned and checked against Jenkins security advisories.
 - **Unchanged from Phase 3**: PKCE, issuer/audience checks, employee mapping, exact role sync, RBAC,
   audited sensitive access, POST + CSRF logout, database least privilege, read-only original data.
 - The local CA is for development/demonstration. A real deployment would use a public or
@@ -439,8 +659,8 @@ Trusted Root Certification Authorities → "Caddy Local Authority").
 | **3** | Keycloak SSO (OIDC), roles, backend RBAC, salary access, audit foundation, administration | ✅ Done |
 | **4** | HTTPS/TLS via Caddy, secure cookies, proxy hardening, reduced exposure | ✅ Done |
 | **5** | HR ticketing and HR document repository, extended audit logging | ✅ Done |
-| 6 | Jenkins CI/CD (test → build → deploy), Jenkins login via Keycloak (if practical) | Next |
-| 7 | Hardening (e.g. Content Security Policy, malware scanning of uploads), documentation, demo script | Planned |
+| **6** | Jenkins CI/CD (checkout → validation → tests → build → deploy → health check), GitHub polling, Jenkins login via Keycloak | ✅ Done |
+| 7 | Hardening (e.g. Content Security Policy, malware scanning of uploads), documentation, demo script | Next |
 
 ## Data source and licence
 

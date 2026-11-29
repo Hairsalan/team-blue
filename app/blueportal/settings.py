@@ -48,6 +48,8 @@ DEBUG = env_bool("DJANGO_DEBUG", False)
 # Public HTTPS address (served by Caddy). 127.0.0.1 is only for the container's
 # internal healthcheck; the app port is not published on the host.
 BLUEPORTAL_PUBLIC_URL = env("BLUEPORTAL_PUBLIC_URL", "https://blueportal.localhost").rstrip("/")
+# Which build is running (set in the image by the Jenkins pipeline; "local" otherwise).
+BLUEPORTAL_BUILD = env("BLUEPORTAL_BUILD", "local")
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "blueportal.localhost,127.0.0.1")
 CSRF_TRUSTED_ORIGINS = [BLUEPORTAL_PUBLIC_URL]
 

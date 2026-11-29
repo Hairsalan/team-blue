@@ -3,6 +3,8 @@
 # =============================================================
 # https://blueportal.localhost      -> Django application (app:8000)
 # https://sso.blueportal.localhost  -> Keycloak            (keycloak:8080)
+# https://jenkins.blueportal.localhost -> Jenkins         (jenkins:8080, Phase 6;
+#                                      502 while the "ci" profile is not running)
 # http://...                        -> 308 redirect to https (automatic)
 #
 # Certificates come from Caddy's own local certificate authority (no internet,
@@ -68,4 +70,11 @@
 {$KEYCLOAK_HOST:sso.blueportal.localhost} {
 	import common
 	reverse_proxy keycloak:8080
+}
+
+{$JENKINS_HOST:jenkins.blueportal.localhost} {
+	import common
+	# Jenkins has no host port; this is its only entrance. Jenkins builds its
+	# links from its configured root URL (https://jenkins.blueportal.localhost/).
+	reverse_proxy jenkins:8080
 }

@@ -1,0 +1,23 @@
+# =============================================================
+# Recovery mode (JENKINS_SECURITY_MODE=local): Keycloak is NOT used.
+# =============================================================
+# Only the local break-glass administrator can sign in, at /login.
+# Use it to verify recovery access before enabling SSO, or if Keycloak is
+# broken. Switch back with JENKINS_SECURITY_MODE=oidc (see README).
+# =============================================================
+jenkins:
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: "${JENKINS_RECOVERY_USER}"
+          name: "Jenkins recovery administrator"
+          password: "${readFile:/run/secrets/jenkins_recovery_password}"
+
+  authorizationStrategy:
+    globalMatrix:
+      entries:
+        - user:
+            name: "${JENKINS_RECOVERY_USER}"
+            permissions:
+              - "Overall/Administer"

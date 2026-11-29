@@ -72,6 +72,15 @@ Phase 5 adds, again only to `blueportal` (Django migrations `tickets.0001`, `doc
 | `documents_document` | Document metadata: title, description, category, visibility (`all` / `hr`), original and stored file name, type, size, SHA-256, uploader, timestamps, soft-delete fields |
 
 `audit.0002` only adds the `ticket` and `document` categories to the audit log's choices.
+
+**Jenkins (Phase 6) and the databases.** Jenkins has no database account of its own and no new
+tables were added:
+- the pipeline's automated tests run as `blueportal_test` on the throw-away `test_blueportal` /
+  `test_blueportal_employees` databases (MySQL itself refuses that user anything else)
+- a deployment only restarts the `app` container, whose start-up migrates `blueportal` alone with
+  the restricted `blueportal_app` user (read-only on `employees`)
+
+The pipeline never imports, migrates or writes `employees`, and never removes a volume.
 No foreign key points into `employees`; requests store the employee number as a plain integer.
 
 **Document files** are not in MySQL. They live in the Docker volume `blueportal_document_data`

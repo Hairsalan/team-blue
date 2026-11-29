@@ -27,9 +27,13 @@ Why a modular monolith and not microservices:
                         │        │  names resolve to Caddy in-network     │   └──── via Caddy, CA-verified │
                         │        │                                        ▼                                │
                         │        │                       MySQL 8.4: employees (read-only) · blueportal · keycloak
-                        │   Jenkins ──(Keycloak SSO, target)──► builds & deploys the stack   (Phase 6)      │
+  https://jenkins.blueportal.localhost ─► Caddy ──► jenkins:8080  Jenkins controller ──OIDC via Caddy──► Keycloak
+                        │                     (profile "ci")  0 executors, no Docker  │ WebSocket (internal) │
+                        │                                                             ▼                      │
+                        │                    jenkins-agent ── /var/run/docker.sock ──► Docker engine: builds, │
+                        │                    (only job blueportal-pipeline)            tests, redeploys "app" │
                         └──────────────────────────────────────────────────────────────────────────────────┘
- GitHub (Hairsalan/team-blue) ──polled by──► Jenkins
+ GitHub (Hairsalan/team-blue) ◄──polled every ~2 min (HTTPS)── Jenkins
 ```
 
 | Component | Responsibility | Phase |
@@ -39,8 +43,9 @@ Why a modular monolith and not microservices:
 | Test runner (`tests` service) | Runs the automated suite against isolated test databases | 2 ✅ |
 | Keycloak 26.8.2 (`keycloak` service) | Sign-in (OpenID Connect), user accounts, realm roles, employee-number attribute; local demonstration users (no Active Directory) | 3 ✅ |
 | Caddy 2.11.9 (`caddy` service) | The only browser-facing service: TLS termination with certificates from its local CA, HTTP→HTTPS redirect, reverse proxy to Django and Keycloak | 4 ✅ |
-| `caddy-ca-export` (one-shot) | Copies only the **public** root certificate of the local CA to `./certs` (for Windows trust and the app's back channel) | 4 ✅ |
-| Jenkins LTS | CI/CD: checkout, lint, test, build image, deploy | 7 |
+| `caddy-ca-export` (one-shot) | Copies only the **public** root certificate of the local CA to `./certs` (Windows trust, live checks) and to the `ca_certs` volume (app, Jenkins) | 4 ✅ / 6 ✅ |
+| Jenkins 2.580.3 LTS (`jenkins` service, profile `ci`) | CI/CD controller: web UI, Keycloak SSO, job `blueportal-pipeline`, build history and test reports. 0 executors, no Docker access | 6 ✅ |
+| Jenkins agent (`jenkins-agent` service, profile `ci`) | Runs every pipeline step (validation, tests, image build, deployment, health check) through the Docker socket | 6 ✅ |
 
 ## 3. Django applications (modules)
 
@@ -262,6 +267,9 @@ Phases 5–6 add ticket and document events to the same table; a later phase can
 | PyJWT / cryptography / requests | 2.15.1 / 50.0.2 / 2.34.2 | installed with mozilla-django-oidc |
 | Keycloak | 26.8.2 | optimized image, MySQL storage |
 | MySQL | 8.4.13 (LTS) | |
+| Jenkins | 2.580.3 LTS, JDK 21 | official `jenkins/jenkins:2.580.3-lts-jdk21` |
+| Jenkins plugins | oic-auth 4.737, configuration-as-code 2151, matrix-auth 3.3, job-restrictions 242, job-dsl 3752, workflow-aggregator 608, git 5.11.0, junit 1458, pipeline-graph-view 1053 (+ 66 dependencies, all pinned) | resolved by `jenkins-plugin-cli` against 2.580.3; none affected by a published advisory (checked 2026-11-28) |
+| Jenkins agent | inbound-agent 3396 (JDK 21), Docker CLI 29.10.1, Compose 5.8.0, Buildx 0.39.1 | Docker engine 29.7.2 (Docker Desktop) |
 
 ### 4.6 Testing the security model
 
@@ -291,8 +299,9 @@ back-channel calls take the same HTTPS path as the browser.
 certificate, short-lived site certificates renewed automatically; nothing is requested from the
 internet. The root's private key stays in the `caddy_data` volume, which is mounted only into Caddy
 (and read-only into the one-shot exporter). The exporter copies only `root.crt` to `./certs`
-(git-ignored): Windows trusts it via `scripts/certs/trust-local-ca.ps1`, and the app uses it as the
-CA bundle for its back channel (`OIDC_VERIFY_SSL` = that file). A production deployment would point
+(git-ignored), where Windows trusts it via `scripts/certs/trust-local-ca.ps1`. It also copies it to
+the named volume `ca_certs` (Phase 6), from which the app uses it as the CA bundle for its back
+channel (`OIDC_VERIFY_SSL` = that file); Jenkins and its agent use the same volume. A production deployment would point
 Caddy at a real domain (public or organisational CA) with no other changes to the application.
 
 **HTTP.** Port 80 answers every request with `308 Permanent Redirect` to the same HTTPS URL; it never
@@ -320,6 +329,8 @@ same-origin `Origin`/`Referer`.
 | Django `app:8000` | no | private Docker network (Caddy) |
 | Keycloak `keycloak:8080` (HTTP), `:9000` (health) | no | private Docker network (Caddy; healthcheck inside the container) |
 | MySQL `mysql:3306` | no (optional `compose.db-port.yml` → `127.0.0.1` only) | app, Keycloak, tests over the private network |
+| Jenkins `jenkins:8080` | no (TCP agent port 50000 disabled) | private Docker network (Caddy; the agent over WebSocket) |
+| Docker socket | only mounted into `jenkins-agent` | pipeline steps of `blueportal-pipeline` |
 | HR document files (`document_data` volume) | no, and no URL maps to it | only the app container, through the authorized download view |
 
 **Logs.** Caddy's access log redacts `Cookie`, `Set-Cookie` and `Authorization` values (Caddy default)
@@ -372,21 +383,98 @@ they are kept only as the download name. Removal is a soft delete (`is_deleted`,
 trail remain, and HR can restore it. Not yet included (later hardening): antivirus scanning of uploads
 and file replacement/versioning.
 
-## 5. CI/CD (Phase 6)
+## 5. CI/CD with Jenkins (Phase 6)
 
-- `Jenkinsfile` in the repository. Stages: checkout → lint → unit/integration tests
-  (`docker compose run --rm tests`, already working in Phase 2) → build Docker image → deploy with Docker Compose.
-- Jenkins runs locally in Docker. GitHub cannot send webhooks to a laptop, so Jenkins uses
-  **Poll SCM**. A webhook is possible if Jenkins is later hosted on a reachable server.
-- Target: Jenkins login through Keycloak SSO using the Jenkins OpenID Connect plugin, with
-  a separate Keycloak client and an `admin` role for Jenkins administrators.
+### 5.1 Components and trust boundaries
+
+```
+ GitHub main ◄── git ls-remote every ~2 min ── Jenkins controller (jenkins) ── Keycloak (OIDC, client "jenkins")
+                                              │  JCasC: realm, matrix permissions, node, job
+                                              │  0 executors · no Docker socket · no host port
+                                              │  secrets: /run/secrets/* (Compose secrets)
+                                              ▼ WebSocket ws://jenkins:8080 (agent secret from a shared volume)
+                                    Jenkins agent (jenkins-agent), label blueportal-docker, 1 executor
+                                              │  job restriction: ^blueportal-pipeline/part of .+$
+                                              │  /run/secrets/blueportal_env = .env (read-only)
+                                              ▼ /var/run/docker.sock  (= root on the Docker host)
+                                    Docker engine: build images, run "tests", replace "app"
+```
+
+- **Controller.** Configured entirely as code (`jenkins/controller/casc/`):
+  - `jenkins.yaml`: agent node, job, location, CSRF, plain-text markup
+  - `security-oidc.yaml` (normal mode) or `security-local.yaml` (recovery mode), chosen by
+    `JENKINS_SECURITY_MODE`
+  - `github-credentials.yaml`: only if a GitHub token is configured
+
+  JCasC refuses to start Jenkins on any unknown or invalid setting. The start script
+  (`start-jenkins.sh`) builds a Java trust store containing the JDK's public CAs **plus** the
+  BluePortal local CA from the `ca_certs` volume, so both Keycloak and GitHub are verified.
+- **Agent.** The only place pipeline steps run. Its Docker socket access is equivalent to root on
+  the Docker host, so it is isolated from the controller and limited to one job. Developers cannot
+  change jobs or replay pipelines, so what runs there comes from `Jenkinsfile` and `scripts/ci/` on `main`.
+- **Agent secret.** An init script on the controller writes Jenkins' own HMAC secret for the node
+  into the volume `jenkins_agent_secret`. The agent mounts that volume read-only and connects with it.
+  Nothing has to be copied by hand, and the secret is never logged.
+- **Resources.** Both services are in the Compose profile `ci`: `docker compose up -d` does not
+  start them. Limits: controller 1.5 GB (heap 768 MB), 2 CPUs; agent 768 MB, 2 CPUs. Image builds
+  run in the Docker engine, not in the agent's memory.
+
+### 5.2 Authentication and authorization
+
+| Piece | Setting |
+|---|---|
+| Keycloak client | `jenkins`, confidential, code flow + PKCE S256, no password grant, `fullScopeAllowed=false`, redirect `https://jenkins.blueportal.localhost/securityRealm/finishLogin`, post-logout `/OicLogout` |
+| Client roles → claim | `jenkins-admin`, `jenkins-developer` → `jenkins_roles` (ID token, userinfo). BluePortal's realm roles stay in `bp_roles` of client `blueportal-web`; neither client sees the other's roles |
+| Jenkins realm | `oic` (plugin oic-auth): discovery `https://sso.blueportal.localhost/realms/blueportal/.well-known/openid-configuration`, user = `preferred_username`, groups = `jenkins_roles`, ID token signature/issuer/audience/expiry/nonce verified, TLS verification on, logout from Keycloak |
+| Authorization | Matrix: group `jenkins-admin` → Overall/Administer; group `jenkins-developer` → Overall/Read, View/Read, Job/Read, Job/Build, Job/Cancel, Job/Workspace. Nothing for anonymous or merely authenticated users |
+| Break-glass | oic-auth *escape hatch* `jenkins-recovery` (group `jenkins-admin`, bcrypt, 1-2 s delay per attempt) via `/login`; recovery mode `JENKINS_SECURITY_MODE=local` = only that local account, Keycloak not contacted |
+
+### 5.3 Pipeline
+
+`Jenkinsfile` (declarative). Stages run strictly in order; a failure skips everything after it.
+
+| Stage | Script | Key guarantees |
+|---|---|---|
+| Checkout | `checkout scm` | exact commit recorded (`GIT_COMMIT`), shown in the build description |
+| Validation | `scripts/ci/validate.sh` | required files present, no secrets tracked, Compose valid, Python/shell parse, realm placeholders only, Caddyfile valid, MySQL/Keycloak/Caddy healthy |
+| Automated tests | `scripts/ci/test.sh` | candidate image built from the commit; complete suite in it via the `tests` service (isolated test databases, `blueportal_test` user); JUnit report (`BLUEPORTAL_JUNIT_XML`) published by the `junit` step |
+| Build | `scripts/ci/build.sh` | release image `blueportal-app:build-<n>` with the **same image ID** as the tested one (builds without timestamped attestations, so identical inputs give identical IDs), commit label, non-root user, `check --deploy` clean |
+| Deploy | `scripts/ci/deploy.sh` | `main` only; `blueportal-app:dev` ← tested image; `docker compose up -d --no-deps --no-build app`; MySQL/Keycloak/Caddy container IDs must be unchanged; previous image remembered |
+| Health check | `scripts/ci/healthcheck.sh`, `check_https.py` | container healthy and running the release image; `/healthz/` 200 over HTTPS through Caddy (CA-verified), HSTS, sign-in enforced, HTTP→HTTPS |
+| post failure | `scripts/ci/rollback.sh` | only if deployment started: previous image back, wait healthy |
+| post always | `scripts/ci/cleanup.sh` | remove the candidate tag, keep the last five release images |
+
+**Why the app can be deployed from a container.** The agent runs Compose with the repository
+checked out in its workspace, not the Windows project folder. So the `app` service must not depend
+on host paths. Since Phase 6 it has no bind mounts:
+- the realm file (placeholders only) is baked into the image from the extra build context `realm`
+- the public CA certificate comes from the named volume `ca_certs`
+
+The agent's Compose run therefore produces the same container as `docker compose` on Windows. It
+uses the same `.env`, mounted read-only into the agent as a Compose secret.
+
+**What the pipeline never does:**
+- `docker compose down` (let alone `-v`)
+- touch the `employees` database: no import, and its user stays read-only; the app's start-up only
+  migrates `blueportal`
+- restart services other than `app`
+- deploy an image that has not passed the tests
+
+### 5.4 Triggers
+
+Jenkins runs locally and is not reachable from GitHub, so instead of a webhook the job polls
+(`JENKINS_POLL_SCHEDULE`, default `H/2 * * * *`) with `git ls-remote`, without a workspace, and
+builds when `main` moved. **Build Now** starts a run manually; builds never run concurrently.
+A pipeline job polls the repository recorded by its **last build's checkout**. A new job with no
+builds starts its first build at the first poll. After the repository URL changes, one manual build
+is needed before polling follows the new URL.
 
 ## 6. Deployment environments
 
 | Environment | Where | Notes |
 |---|---|---|
 | Development | Each developer's laptop, Docker Compose | `.env` per developer |
-| CI/Demo | Jenkins-deployed Compose stack on the demo machine | Same Compose file, CI-provided secrets |
+| CI/Demo | The same Compose stack, redeployed by Jenkins (`app` service) on the demo machine | Same Compose file and `.env` (read-only Compose secret for the agent) |
 
 ## Future extensions
 

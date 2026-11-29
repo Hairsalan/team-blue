@@ -49,7 +49,19 @@
         "name": "admin",
         "description": "BluePortal administrator: user access and audit log. No salary access unless also HR."
       }
-    ]
+    ],
+    "client": {
+      "jenkins": [
+        {
+          "name": "jenkins-admin",
+          "description": "Jenkins administrator (all Jenkins permissions). Not a BluePortal role."
+        },
+        {
+          "name": "jenkins-developer",
+          "description": "Jenkins developer: view jobs, start and cancel builds, read logs and test results. Not a BluePortal role."
+        }
+      ]
+    }
   },
   "clients": [
     {
@@ -112,6 +124,53 @@
           }
         }
       ]
+    },
+    {
+      "clientId": "jenkins",
+      "name": "Jenkins CI/CD",
+      "description": "Jenkins controller (OpenID Connect, authorization code flow with PKCE). Jenkins permissions come only from this client's roles (claim jenkins_roles).",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${JENKINS_OIDC_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": false,
+      "consentRequired": false,
+      "rootUrl": "${JENKINS_PUBLIC_URL}",
+      "baseUrl": "/",
+      "redirectUris": [
+        "${JENKINS_PUBLIC_URL}/securityRealm/finishLogin"
+      ],
+      "webOrigins": [
+        "${JENKINS_PUBLIC_URL}"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "${JENKINS_PUBLIC_URL}/OicLogout"
+      },
+      "fullScopeAllowed": false,
+      "protocolMappers": [
+        {
+          "name": "Jenkins roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-client-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "usermodel.clientRoleMapping.clientId": "jenkins",
+            "multivalued": "true",
+            "claim.name": "jenkins_roles",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
     }
   ],
   "users": [
@@ -155,6 +214,11 @@
         "employee",
         "hr"
       ],
+      "clientRoles": {
+        "jenkins": [
+          "jenkins-developer"
+        ]
+      },
       "requiredActions": [],
       "credentials": [
         {
@@ -179,6 +243,11 @@
       "realmRoles": [
         "admin"
       ],
+      "clientRoles": {
+        "jenkins": [
+          "jenkins-admin"
+        ]
+      },
       "requiredActions": [],
       "credentials": [
         {

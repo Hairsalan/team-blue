@@ -91,6 +91,53 @@ class RealmFileTests(SimpleTestCase):
             self.assertRegex(user["attributes"]["employee_number"][0], r"^\d{5,6}$")
 
 
+class JenkinsClientTests(SimpleTestCase):
+    """Phase 6: the Keycloak client used by Jenkins, kept apart from BluePortal."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.realm = load_realm()
+        cls.client_cfg = next(c for c in cls.realm["clients"] if c["clientId"] == "jenkins")
+
+    def test_confidential_code_flow_with_pkce_and_no_secret_in_file(self):
+        c = self.client_cfg
+        self.assertRegex(c["secret"], PLACEHOLDER)
+        self.assertFalse(c["publicClient"])
+        self.assertTrue(c["standardFlowEnabled"])
+        self.assertFalse(c["implicitFlowEnabled"])
+        self.assertFalse(c["directAccessGrantsEnabled"])
+        self.assertFalse(c["serviceAccountsEnabled"])
+        self.assertEqual(c["attributes"]["pkce.code.challenge.method"], "S256")
+
+    def test_exact_https_redirect_and_logout_urls(self):
+        c = self.client_cfg
+        self.assertEqual(c["redirectUris"], ["${JENKINS_PUBLIC_URL}/securityRealm/finishLogin"])
+        self.assertEqual(c["attributes"]["post.logout.redirect.uris"], "${JENKINS_PUBLIC_URL}/OicLogout")
+        self.assertNotIn("http://", json.dumps(c))
+        self.assertNotIn("*", json.dumps(c["redirectUris"] + c["webOrigins"]))
+
+    def test_tokens_carry_only_jenkins_roles(self):
+        # No full scope: Jenkins tokens never contain BluePortal's realm roles,
+        # and BluePortal's bp_roles claim never contains Jenkins roles.
+        self.assertFalse(self.client_cfg["fullScopeAllowed"])
+        (mapper,) = self.client_cfg["protocolMappers"]
+        self.assertEqual(mapper["protocolMapper"], "oidc-usermodel-client-role-mapper")
+        self.assertEqual(mapper["config"]["usermodel.clientRoleMapping.clientId"], "jenkins")
+        self.assertEqual(mapper["config"]["claim.name"], "jenkins_roles")
+        portal = next(c for c in self.realm["clients"] if c["clientId"] == settings.OIDC_RP_CLIENT_ID)
+        roles_mapper = next(m for m in portal["protocolMappers"] if m["config"]["claim.name"] == "bp_roles")
+        self.assertEqual(roles_mapper["protocolMapper"], "oidc-usermodel-realm-role-mapper")
+
+    def test_demo_accounts_jenkins_roles(self):
+        self.assertEqual({r["name"] for r in self.realm["roles"]["client"]["jenkins"]},
+                         {"jenkins-admin", "jenkins-developer"})
+        users = {u["username"]: u for u in self.realm["users"]}
+        self.assertEqual(users["admin.demo"]["clientRoles"], {"jenkins": ["jenkins-admin"]})
+        self.assertEqual(users["hr.demo"]["clientRoles"], {"jenkins": ["jenkins-developer"]})
+        self.assertNotIn("clientRoles", users["employee.demo"])  # no Jenkins access
+
+
 class IdentityMappingCheckTests(HRTestCase):
     def realm(self, *users):
         return {"realm": "blueportal", "users": [
