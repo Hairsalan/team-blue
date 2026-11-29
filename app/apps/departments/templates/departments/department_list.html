@@ -1,0 +1,52 @@
+{% extends "core/base.html" %}
+{% load humanize bp_tags %}
+{% block title %}Departments{% endblock %}
+
+{% block header %}
+<div class="page-header">
+  <div>
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><ol><li><a href="{% url 'dashboard:index' %}">Dashboard</a></li><li aria-current="page">Departments</li></ol></nav>
+    <h1 class="page-title">Departments</h1>
+    <p class="page-subtitle">{{ totals.department_count }} departments · {{ totals.current_employees|intcomma }} current employees</p>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<section class="card">
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th scope="col">Department</th>
+          <th scope="col">Current manager</th>
+          <th scope="col" class="num">Headcount</th>
+          <th scope="col" class="hide-sm">Share of workforce</th>
+          <th scope="col" class="num hide-sm">All-time staff</th>
+          <th scope="col"><span class="visually-hidden">Open</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for dept in departments %}
+        <tr>
+          <td>
+            <div class="person">
+              <span class="avatar" aria-hidden="true">{% icon 'building' 16 %}</span>
+              <div>
+                <a class="person__name" href="{% url 'departments:detail' dept.dept_no %}">{{ dept.name }}</a>
+                <div class="person__meta">{{ dept.dept_no }}</div>
+              </div>
+            </div>
+          </td>
+          <td>{% if dept.manager_emp_no %}<a href="{% url 'directory:detail' dept.manager_emp_no %}">{{ dept.manager_name }}</a><div class="person__meta">since {{ dept.manager_since|date:"M Y" }}</div>{% else %}<span class="muted">Vacant</span>{% endif %}</td>
+          <td class="num">{{ dept.headcount|intcomma }}</td>
+          <td class="hide-sm"><div class="meter"><span class="meter__track"><span class="meter__fill" style="--fraction: {{ dept.fraction }}"></span></span><span class="meter__value">{{ dept.share|pct }}</span></div></td>
+          <td class="num hide-sm">{{ dept.all_time|intcomma }}</td>
+          <td><a class="btn btn--ghost" href="{% url 'departments:detail' dept.dept_no %}" aria-label="Open {{ dept.name }}">{% icon 'arrow-right' 16 %}</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

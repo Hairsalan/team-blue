@@ -1,0 +1,167 @@
+{% extends "core/base.html" %}
+{% load humanize bp_tags %}
+{% block title %}Dashboard{% endblock %}
+
+{% block header %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">HR dashboard</h1>
+    <p class="page-subtitle">Workforce overview{% if stats.snapshot %} · data as of {{ stats.snapshot|date:"j F Y" }}{% endif %}</p>
+  </div>
+  <div class="page-actions">
+    <a class="btn btn--secondary" href="{% url 'departments:list' %}">{% icon 'building' 16 %}Departments</a>
+    <a class="btn btn--primary" href="{% url 'directory:list' %}">{% icon 'users' 16 %}Employee directory</a>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<section class="kpi-grid" aria-label="Key figures">
+  <article class="card kpi kpi--hero">
+    <p class="kpi__label">Current workforce</p>
+    <p class="kpi__value kpi__value--hero">{{ stats.current_employees|intcomma }}</p>
+    <p class="kpi__meta">active employees of {{ stats.total_employees|intcomma }} on record</p>
+  </article>
+  <article class="card kpi">
+    <p class="kpi__label">Departments</p>
+    <p class="kpi__value">{{ stats.department_count }}</p>
+    <p class="kpi__meta">{% if stats.largest_department %}Largest: {{ stats.largest_department.name }}{% endif %}</p>
+  </article>
+  <article class="card kpi">
+    <p class="kpi__label">Average tenure</p>
+    <p class="kpi__value">{% if stats.avg_tenure_years is not None %}{{ stats.avg_tenure_years|floatformat:1 }}<span class="kpi__unit">years</span>{% else %}—{% endif %}</p>
+    <p class="kpi__meta">current employees, at the data snapshot</p>
+  </article>
+  <article class="card kpi">
+    <p class="kpi__label">Former employees</p>
+    <p class="kpi__value">{{ stats.former_employees|intcomma }}</p>
+    <p class="kpi__meta">{{ stats.former_pct|pct }} of all employee records</p>
+  </article>
+</section>
+
+<div class="grid grid--3-2">
+  <section class="card" aria-labelledby="dept-chart-title">
+    <div class="card__header">
+      <div>
+        <h2 class="card__title" id="dept-chart-title">Headcount by department</h2>
+        <p class="card__subtitle">Current employees and share of the workforce</p>
+      </div>
+    </div>
+    <div class="card__body">{% include "core/charts/bar_list.html" with rows=department_bars %}</div>
+    <div class="card__footer"><a href="{% url 'departments:list' %}">All departments {% icon 'arrow-right' 14 %}</a></div>
+  </section>
+
+  <section class="card" aria-labelledby="title-chart-title">
+    <div class="card__header">
+      <div>
+        <h2 class="card__title" id="title-chart-title">Workforce by job title</h2>
+        <p class="card__subtitle">Current employees</p>
+      </div>
+    </div>
+    <div class="card__body">{% include "core/charts/bar_list.html" with rows=title_bars %}</div>
+    <div class="card__footer"><a href="{% url 'directory:list' %}">Browse the directory {% icon 'arrow-right' 14 %}</a></div>
+  </section>
+</div>
+
+<div class="grid grid--3-2 grid--top">
+  <section class="card" aria-labelledby="hires-chart-title">
+    <div class="card__header">
+      <div>
+        <h2 class="card__title" id="hires-chart-title">Hires per year</h2>
+        <p class="card__subtitle">All employee records by hire year{% if hires_peak %} · peak {{ hires_peak.year }}{% endif %}</p>
+      </div>
+    </div>
+    <div class="card__body">
+      {% include "core/charts/column_chart.html" with chart=hires_chart chart_id="hires" chart_title="Hires per year" chart_desc="Column chart of the number of employees hired each year." %}
+      <details class="chart-table">
+        <summary>View as table</summary>
+        <table class="table table--compact">
+          <thead><tr><th scope="col">Year</th><th scope="col" class="num">Hires</th></tr></thead>
+          <tbody>{% for row in stats.hires_by_year %}<tr><td>{{ row.year }}</td><td class="num">{{ row.hires|intcomma }}</td></tr>{% endfor %}</tbody>
+        </table>
+      </details>
+    </div>
+  </section>
+
+  <div class="stack">
+    <section class="card" aria-labelledby="gender-title">
+      <div class="card__header">
+        <div>
+          <h2 class="card__title" id="gender-title">Gender distribution</h2>
+          <p class="card__subtitle">Current workforce, aggregate only</p>
+        </div>
+      </div>
+      <div class="card__body">
+        <div class="segbar" role="img" aria-label="{% for part in gender_segments %}{{ part.tip }}{% if not forloop.last %}; {% endif %}{% endfor %}">
+          {% for part in gender_segments %}
+            <span class="segbar__part" data-slot="{{ part.slot }}" style="--share: {{ part.width }}" data-tip="{{ part.tip }}">{% if part.show_label %}{{ part.share|floatformat:1 }}%{% endif %}</span>
+          {% endfor %}
+        </div>
+        <ul class="legend">
+          {% for part in gender_segments %}
+            <li><span class="legend__swatch" data-slot="{{ part.slot }}" aria-hidden="true"></span>{{ part.label }} <strong>{{ part.value|intcomma }}</strong></li>
+          {% endfor %}
+        </ul>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="recent-title">
+      <div class="card__header">
+        <div>
+          <h2 class="card__title" id="recent-title">Latest hires</h2>
+          <p class="card__subtitle">Most recent hire dates in the data set</p>
+        </div>
+      </div>
+      <div class="card__body--flush">
+        <ul class="list">
+          {% for hire in stats.recent_hires %}
+          <li>
+            <span class="avatar" aria-hidden="true">{{ hire.initials }}</span>
+            <div>
+              <a class="person__name" href="{% url 'directory:detail' hire.emp_no %}">{{ hire.name }}</a>
+              <div class="person__meta">{{ hire.title|default:"—" }} · {{ hire.department|default:"—" }}</div>
+            </div>
+            <span class="list__aside">{{ hire.hire_date|date:"d M Y" }}</span>
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+    </section>
+  </div>
+</div>
+
+<section class="card" aria-labelledby="dept-table-title">
+  <div class="card__header">
+    <div>
+      <h2 class="card__title" id="dept-table-title">Departments at a glance</h2>
+      <p class="card__subtitle">Current manager, headcount and share of the workforce</p>
+    </div>
+  </div>
+  <div class="card__body--flush">
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th scope="col">Department</th>
+            <th scope="col">Manager</th>
+            <th scope="col" class="num">Headcount</th>
+            <th scope="col" class="hide-sm">Share of workforce</th>
+            <th scope="col" class="num hide-sm">All-time staff</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for dept in stats.departments %}
+          <tr>
+            <td><a class="person__name" href="{% url 'departments:detail' dept.dept_no %}">{{ dept.name }}</a> <span class="person__meta">{{ dept.dept_no }}</span></td>
+            <td>{% if dept.manager_emp_no %}<a href="{% url 'directory:detail' dept.manager_emp_no %}">{{ dept.manager_name }}</a>{% else %}<span class="muted">Vacant</span>{% endif %}</td>
+            <td class="num">{{ dept.headcount|intcomma }}</td>
+            <td class="hide-sm"><div class="meter"><span class="meter__track"><span class="meter__fill" style="--fraction: {{ dept.fraction }}"></span></span><span class="meter__value">{{ dept.share|pct }}</span></div></td>
+            <td class="num hide-sm">{{ dept.all_time|intcomma }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,33 @@
+{% load bp_tags %}{# Expects: employees (with latest_assignment / latest_title / is_current) #}
+<div class="table-wrap">
+  <table class="table">
+    <thead>
+      <tr>
+        <th scope="col">Employee</th>
+        <th scope="col">Job title</th>
+        <th scope="col">Department</th>
+        <th scope="col" class="hide-sm">Hire date</th>
+        <th scope="col">Status</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for employee in employees %}
+      <tr>
+        <td>
+          <div class="person">
+            <span class="avatar" aria-hidden="true">{{ employee.initials }}</span>
+            <div>
+              <a class="person__name" href="{% url 'directory:detail' employee.emp_no %}">{{ employee.full_name }}</a>
+              <div class="person__meta">#{{ employee.emp_no }}</div>
+            </div>
+          </div>
+        </td>
+        <td>{{ employee.latest_title.title|default:"—" }}</td>
+        <td>{% if employee.latest_assignment %}<a href="{% url 'departments:detail' employee.latest_assignment.department_id %}">{{ employee.latest_assignment.department.dept_name }}</a>{% else %}—{% endif %}</td>
+        <td class="hide-sm nowrap">{{ employee.hire_date|date:"d M Y" }}</td>
+        <td>{% if employee.is_current %}<span class="badge badge--good"><span class="dot" aria-hidden="true"></span>Current</span>{% else %}<span class="badge badge--neutral">Former</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>

@@ -1,14 +1,18 @@
 # =============================================================
 # BluePortal - Docker Compose (local development)
 # =============================================================
-# Phase 1 runs only MySQL. Later phases add, in this same file:
-#   app (Django 5.2), keycloak, caddy (HTTPS), and jenkins.
+# Services:
+#   mysql  - MySQL 8.4 LTS (Phase 1)
+#   app    - BluePortal Django 5.2 application (Phase 2)
+#   tests  - automated test suite, run on demand (Phase 2)
+# Later phases add keycloak, caddy (HTTPS) and jenkins to this file.
 #
 # Usage (from the project folder, in PowerShell):
-#   docker compose up -d mysql      # start
-#   docker compose ps               # status (wait for "healthy")
-#   docker compose stop             # stop, keeps data
-# See README.md for import/verification commands.
+#   docker compose up -d --build     # build and start mysql + app
+#   docker compose ps                # status (wait for "healthy")
+#   docker compose run --rm tests    # run the automated tests
+#   docker compose stop              # stop, keeps data
+# See README.md for all commands.
 # =============================================================
 
 name: blueportal
@@ -17,12 +21,18 @@ services:
   mysql:
     image: mysql:8.4                 # MySQL 8.4 LTS (receives 8.4.x patch updates)
     restart: unless-stopped
+    # Server tuning only (no schema change): the default 128 MB buffer pool is
+    # smaller than the 138 MB employees data set, which forces disk reads.
+    command: ["--innodb-buffer-pool-size=${MYSQL_BUFFER_POOL_SIZE:-512M}"]
     environment:
       # Fails fast with a clear message if .env is missing these values.
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env (see README)}
       BLUEPORTAL_DB_NAME: ${BLUEPORTAL_DB_NAME:-blueportal}
       BLUEPORTAL_DB_USER: ${BLUEPORTAL_DB_USER:-blueportal_app}
       BLUEPORTAL_DB_PASSWORD: ${BLUEPORTAL_DB_PASSWORD:?Set BLUEPORTAL_DB_PASSWORD in .env (see README)}
+      # Optional: dedicated user for the automated tests (see setup-app-database.sh).
+      BLUEPORTAL_TEST_DB_USER: ${BLUEPORTAL_TEST_DB_USER:-blueportal_test}
+      BLUEPORTAL_TEST_DB_PASSWORD: ${BLUEPORTAL_TEST_DB_PASSWORD:-}
     ports:
       # Bound to 127.0.0.1 only: reachable from this computer, not from the network.
       - "127.0.0.1:${MYSQL_HOST_PORT:-3306}:3306"
@@ -43,6 +53,53 @@ services:
       timeout: 5s
       retries: 12
       start_period: 60s
+
+  app:
+    build: ./app
+    image: blueportal-app:dev
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in .env (see README)}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-false}
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
+      BLUEPORTAL_DB_HOST: mysql
+      BLUEPORTAL_DB_PORT: "3306"
+      BLUEPORTAL_DB_NAME: ${BLUEPORTAL_DB_NAME:-blueportal}
+      BLUEPORTAL_DB_USER: ${BLUEPORTAL_DB_USER:-blueportal_app}
+      BLUEPORTAL_DB_PASSWORD: ${BLUEPORTAL_DB_PASSWORD:?Set BLUEPORTAL_DB_PASSWORD in .env (see README)}
+      EMPLOYEES_DB_NAME: employees
+      GUNICORN_WORKERS: ${GUNICORN_WORKERS:-3}
+      # The root and test-user passwords are deliberately NOT given to the app.
+    ports:
+      # Local access only until Caddy provides HTTPS in Phase 4.
+      - "127.0.0.1:${APP_HOST_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz/', timeout=4)"]
+      interval: 15s
+      timeout: 6s
+      retries: 5
+      start_period: 30s
+
+  tests:
+    # Runs only on demand:  docker compose run --rm tests
+    profiles: ["test"]
+    build: ./app
+    image: blueportal-app:dev
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      DJANGO_SECRET_KEY: test-only-not-a-secret
+      BLUEPORTAL_DB_HOST: mysql
+      BLUEPORTAL_DB_PORT: "3306"
+      # Only the isolated test user's credentials; the app user's are not passed.
+      BLUEPORTAL_DB_USER: ${BLUEPORTAL_DB_USER:-blueportal_app}
+      BLUEPORTAL_TEST_DB_USER: ${BLUEPORTAL_TEST_DB_USER:-blueportal_test}
+      BLUEPORTAL_TEST_DB_PASSWORD: ${BLUEPORTAL_TEST_DB_PASSWORD:?Set BLUEPORTAL_TEST_DB_PASSWORD in .env (run scripts/new-env.ps1)}
+    command: ["python", "manage.py", "test", "--settings=blueportal.settings_test", "--noinput", "-v", "2"]
 
 volumes:
   mysql_data:

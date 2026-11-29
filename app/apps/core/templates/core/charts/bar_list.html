@@ -1,0 +1,12 @@
+{% load humanize bp_tags %}{# Expects: rows from apps.core.charts.bar_rows #}
+<ul class="bar-list">
+  {% for row in rows %}
+  <li class="bar-list__row">
+    <span class="bar-list__label" title="{{ row.label }}">{% if row.url %}<a href="{{ row.url }}">{{ row.label }}</a>{% else %}{{ row.label }}{% endif %}</span>
+    <span class="bar-list__track" data-tip="{{ row.tip }}" tabindex="0" aria-label="{{ row.tip }}">
+      <span class="bar-list__bar" style="--fraction: {{ row.fraction }}"></span>
+      <span class="bar-list__value">{{ row.value|intcomma }}{% if row.share is not None %} <span class="muted">{{ row.share|pct }}</span>{% endif %}</span>
+    </span>
+  </li>
+  {% endfor %}
+</ul>

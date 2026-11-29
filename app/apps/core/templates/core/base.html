@@ -1,0 +1,64 @@
+{% load static bp_tags %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{% block title %}BluePortal{% endblock %} · BluePortal HR</title>
+  <link rel="icon" href="{% static 'core/img/favicon.svg' %}" type="image/svg+xml">
+  <link rel="stylesheet" href="{% static 'core/css/blueportal.css' %}">
+  <script src="{% static 'core/js/theme.js' %}"></script>
+  <script src="{% static 'core/js/blueportal.js' %}" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to main content</a>
+<div class="shell">
+  <aside class="sidebar" id="sidebar" aria-label="Main navigation">
+    <div class="sidebar__brand">
+      <a class="brand" href="{% url 'dashboard:index' %}">
+        <span class="brand__mark" aria-hidden="true">B</span>
+        <span><span class="brand__name">BluePortal</span><span class="brand__tag">HR Management Portal</span></span>
+      </a>
+    </div>
+    <nav class="sidebar__nav">
+      <p class="nav__section">Overview</p>
+      <a class="nav__link{% if nav == 'dashboard' %} is-active{% endif %}" href="{% url 'dashboard:index' %}"{% if nav == 'dashboard' %} aria-current="page"{% endif %}>{% icon 'dashboard' %}<span>Dashboard</span></a>
+      <p class="nav__section">People</p>
+      <a class="nav__link{% if nav == 'directory' %} is-active{% endif %}" href="{% url 'directory:list' %}"{% if nav == 'directory' %} aria-current="page"{% endif %}>{% icon 'users' %}<span>Employee directory</span></a>
+      <a class="nav__link{% if nav == 'departments' %} is-active{% endif %}" href="{% url 'departments:list' %}"{% if nav == 'departments' %} aria-current="page"{% endif %}>{% icon 'building' %}<span>Departments</span></a>
+    </nav>
+    <div class="sidebar__footer">
+      <div class="env-chip"><span class="dot" aria-hidden="true"></span>Local development</div>
+      <p>{{ APP_PHASE }} build. Sign-in and role-based access arrive in Phase 3.</p>
+    </div>
+  </aside>
+  <div class="sidebar-backdrop" data-sidebar-close hidden></div>
+
+  <div class="main">
+    <header class="topbar">
+      <button class="icon-btn topbar__menu" type="button" data-sidebar-toggle aria-controls="sidebar" aria-expanded="false" aria-label="Open navigation">{% icon 'menu' %}</button>
+      <form class="topbar__search" role="search" action="{% url 'directory:list' %}" method="get">
+        {% icon 'search' 16 %}
+        <label class="visually-hidden" for="global-search">Search employees</label>
+        <input id="global-search" type="search" name="q" maxlength="60" autocomplete="off" placeholder="Search employees by name or number">
+      </form>
+      <div class="topbar__actions">
+        <span class="badge badge--outline" title="Authentication and roles are implemented in Phase 3">{% icon 'shield' 14 %}Demo mode · no sign-in</span>
+        <button class="icon-btn" type="button" data-theme-toggle aria-label="Toggle dark mode">{% icon 'moon' %}</button>
+      </div>
+    </header>
+
+    <main id="main" class="content" tabindex="-1">
+      {% block header %}{% endblock %}
+      {% block content %}{% endblock %}
+    </main>
+
+    <footer class="footer">
+      <span>BluePortal · Team Blue enterprise systems project</span>
+      <span>Sample data: <a href="https://github.com/datacharmer/test_db" rel="noopener">datacharmer/test_db</a> (CC BY-SA 3.0, fictional people)</span>
+    </footer>
+  </div>
+</div>
+<div class="tooltip" id="bp-tooltip" role="tooltip" hidden></div>
+</body>
+</html>

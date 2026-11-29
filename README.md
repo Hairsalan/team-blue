@@ -5,9 +5,10 @@ university enterprise systems project. It is designed as a **modular monolith**:
 one Django application made of clearly separated modules, backed by MySQL, secured
 with Keycloak single sign-on, served over HTTPS by Caddy, and built and deployed by Jenkins.
 
-> **Current status: Phase 1 complete.** The MySQL 8.4 database is running in Docker with
-> the original `employees` sample database imported and validated. The web application
-> is built in the next phases (see [Roadmap](#roadmap)).
+> **Current status: Phase 2 complete.** The HR web application is running: dashboard,
+> employee directory, employee profiles and department pages over the original 300,024-employee
+> sample database, with 104 automated tests. Sign-in and role-based access arrive in Phase 3
+> (see [Roadmap](#roadmap)).
 
 ---
 
@@ -19,12 +20,14 @@ with Keycloak single sign-on, served over HTTPS by Caddy, and built and deployed
 4. [Repository layout](#repository-layout)
 5. [Prerequisites](#prerequisites)
 6. [First-time setup (Windows / PowerShell)](#first-time-setup-windows--powershell)
-7. [Everyday commands](#everyday-commands)
-8. [Resetting the database (destructive)](#resetting-the-database-destructive)
-9. [Troubleshooting](#troubleshooting)
-10. [Security notes](#security-notes)
-11. [Roadmap](#roadmap)
-12. [Data source and licence](#data-source-and-licence)
+7. [Using the application](#using-the-application)
+8. [Everyday commands](#everyday-commands)
+9. [Automated tests](#automated-tests)
+10. [Resetting the database (destructive)](#resetting-the-database-destructive)
+11. [Troubleshooting](#troubleshooting)
+12. [Security notes](#security-notes)
+13. [Roadmap](#roadmap)
+14. [Data source and licence](#data-source-and-licence)
 
 ---
 
@@ -32,9 +35,9 @@ with Keycloak single sign-on, served over HTTPS by Caddy, and built and deployed
 
 | # | Feature | Phase | Status |
 |---|---|---|---|
-| 1 | HR dashboard with employee statistics and department information | 2 | Planned |
-| 2 | Employee directory with search, filtering, pagination, and profiles | 2 | Planned |
-| 3 | Salary history and sensitive employee information with restricted access | 2–3 | Planned |
+| 1 | HR dashboard with employee statistics and department information | 2 | **Done** |
+| 2 | Employee directory with search, filtering, pagination, and profiles | 2 | **Done** |
+| 3 | Salary history and sensitive employee information with restricted access | 2–3 | **Prepared** (data layer and permissions defined, hidden until RBAC) |
 | 4 | Keycloak SSO using OpenID Connect | 3 | Planned |
 | 5 | Three roles: Employee, HR, Administrator | 3 | Planned |
 | 6 | Backend-enforced role-based access control (RBAC) | 3 | Planned |
@@ -42,8 +45,8 @@ with Keycloak single sign-on, served over HTTPS by Caddy, and built and deployed
 | 8 | HR support ticketing: submission, assignment, status changes, comments, resolution | 5 | Planned |
 | 9 | HR document repository with access restrictions | 6 | Planned |
 | 10 | Audit logging of important user and administrative actions | 3 onward | Planned |
-| 11 | GitHub repository integration | 0 | **In progress** (local repo ready, not yet pushed) |
-| 12 | Jenkins CI/CD pipeline: automated testing, building, deployment | 7 | Planned |
+| 11 | GitHub repository integration | 0 | **Done** (`Hairsalan/team-blue`) |
+| 12 | Jenkins CI/CD pipeline: automated testing, building, deployment | 7 | Planned (test suite and Docker build ready) |
 | 13 | Jenkins authentication through Keycloak SSO (target, if practical) | 7 | Planned |
 | — | MySQL 8.4 with validated `employees` sample database | 1 | **Done** |
 
@@ -51,8 +54,10 @@ with Keycloak single sign-on, served over HTTPS by Caddy, and built and deployed
 
 | Layer | Technology |
 |---|---|
-| Web application | Python 3.12, **Django 5.2 LTS**, server-rendered templates + Bootstrap |
+| Web application | Python 3.12, **Django 5.2 LTS**, server-rendered templates, own CSS design system (no CSS/JS framework) |
+| Application server | gunicorn 23, static files via WhiteNoise |
 | Database | **MySQL 8.4 LTS** (Docker) |
+| Caching | Django's built-in database cache (a table in `blueportal`), no Redis |
 | Identity / SSO | **Keycloak** (OpenID Connect), local demo accounts (no Active Directory required) |
 | HTTPS / reverse proxy | **Caddy** (automatic local TLS certificates) |
 | Containers | **Docker Compose** |
@@ -66,20 +71,18 @@ microservices, Kubernetes. They are documented as future extensions in
 ## Architecture overview
 
 ```
- Browser ──HTTPS──► Caddy ──► Django (BluePortal modular monolith) ──► MySQL 8.4
-                     │              │                                  ├─ employees   (original sample data, READ-ONLY to the app)
-                     │              │                                  └─ blueportal  (app tables: tickets, documents, audit log, ...)
-                     └──────► Keycloak (OIDC login, roles: Employee / HR / Administrator)
+ Browser ──HTTP(S)──► [Caddy, Phase 4] ──► Django "BluePortal" (gunicorn) ──► MySQL 8.4
+                                              │  core · hr · dashboard          ├─ employees  (original data, READ-ONLY)
+                                              │  directory · departments        └─ blueportal (Django tables, cache)
+                                              └──► [Keycloak, Phase 3]
 
- GitHub ──► Jenkins (test → build → deploy with Docker Compose)
+ GitHub ──► [Jenkins, Phase 7] (test → build → deploy with Docker Compose)
 ```
 
-Two separate MySQL databases are used on purpose:
-
-- **`employees`**: the original [datacharmer/test_db](https://github.com/datacharmer/test_db)
-  data, imported unchanged. The application's database user can only **read** it.
-- **`blueportal`**: BluePortal's own tables, created by Django migrations.
-  The application can never overwrite the original employee data.
+- **`employees`**: the original [datacharmer/test_db](https://github.com/datacharmer/test_db) data,
+  imported unchanged. Django maps it with **unmanaged, read-only models**; MySQL only lets the
+  application **read** it.
+- **`blueportal`**: Django's own tables (sessions, auth, cache; later tickets, documents, audit log).
 
 Full details: [docs/architecture.md](docs/architecture.md) and [docs/database.md](docs/database.md).
 
@@ -87,37 +90,39 @@ Full details: [docs/architecture.md](docs/architecture.md) and [docs/database.md
 
 ```
 team-blue/
-├── README.md                 ← you are here
-├── docker-compose.yml        ← all services (Phase 1: MySQL only)
-├── .env.example              ← configuration template (copy to .env)
-├── .gitignore / .gitattributes
+├── README.md                    ← you are here
+├── docker-compose.yml           ← mysql, app, tests (later: keycloak, caddy, jenkins)
+├── .env.example                 ← configuration template (copy to .env)
 ├── docs/
-│   ├── architecture.md       ← architecture, modules, security, future extensions
-│   └── database.md           ← database design, import, validation, permissions
-└── scripts/
-    ├── new-env.ps1           ← creates .env with random passwords
-    └── db/                   ← database scripts (run inside the MySQL container)
-        ├── lib.sh                    shared helpers
-        ├── setup-app-database.sh     creates "blueportal" DB + restricted user
-        ├── import-employees.sh       imports test_db (refuses to overwrite)
-        ├── verify-employees.sh       row counts + SHA-2 test + schema check
-        └── verify-app-database.sh    proves the app user's permissions
+│   ├── architecture.md          ← architecture, modules, security, future extensions
+│   └── database.md              ← databases, accounts, import, validation, performance
+├── scripts/
+│   ├── new-env.ps1              ← creates/updates .env with random secrets
+│   └── db/                      ← database scripts (run inside the MySQL container)
+└── app/                         ← the Django application
+    ├── Dockerfile, requirements.txt, manage.py
+    ├── docker/entrypoint.sh     ← migrate, cache table, warm cache, start gunicorn
+    ├── blueportal/              ← settings, test settings, DB router, test safety, URLs
+    ├── templates/               ← 404 / 500 pages
+    └── apps/
+        ├── core/                ← layout, design system, charts, pagination, health check
+        ├── hr/                  ← read-only data layer over the employees database
+        ├── dashboard/           ← HR dashboard
+        ├── directory/           ← employee directory and employee profiles
+        └── departments/         ← department list and department details
 ```
 
-Later phases add `app/` (Django project), `docker/` (Caddy, Keycloak, Jenkins config)
-and `Jenkinsfile`. The planned module layout is in [docs/architecture.md](docs/architecture.md#planned-django-applications).
+Module responsibilities are described in [docs/architecture.md](docs/architecture.md#3-django-applications-modules).
 
 ## Prerequisites
 
 | Software | Why | Check with |
 |---|---|---|
-| Docker Desktop (WSL 2 backend) | Runs MySQL and, later, all other services | `docker --version` and `docker compose version` |
+| Docker Desktop (WSL 2 backend) | Runs MySQL, the Django app and the tests | `docker --version` and `docker compose version` |
 | Git | Source control | `git --version` |
 | A clone of `datacharmer/test_db` **next to** this folder | The sample employee data | `Test-Path ..\test_db\employees.sql` |
-| Python 3.12 | Django development (Phase 2+) | `python --version` |
 
-You do **not** need to install MySQL on Windows. It runs inside Docker, which also
-provides the `mysql` command-line client.
+You do **not** need to install MySQL or Python packages on Windows. Everything runs inside Docker.
 
 Expected folder arrangement:
 
@@ -127,66 +132,103 @@ C:\Users\<you>\Desktop\
 └── test_db\       ← git clone -c core.autocrlf=false https://github.com/datacharmer/test_db.git
 ```
 
-(`-c core.autocrlf=false` keeps the data files byte-for-byte identical to the published version.
-If your `test_db` is somewhere else, set `TEST_DB_PATH` in `.env`.)
-
 ## First-time setup (Windows / PowerShell)
 
-Run these from the `team-blue` folder. Make sure Docker Desktop is running first
-(whale icon in the system tray).
+Run these from the `team-blue` folder, with Docker Desktop running (whale icon in the system tray).
 
-**1. Create your private `.env` file** (random passwords; they are never shown or committed):
+**1. Create (or update) your private `.env` file.** It gets random secrets, which are never shown or committed:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\new-env.ps1
 ```
 
-**2. Start MySQL.** The first start downloads the image and creates the `blueportal`
-database and its restricted user automatically:
+If you already have a `.env` from Phase 1, the same command **adds only the new Phase 2 settings**
+and leaves your existing values untouched.
+
+**2. Start MySQL** (creates the `blueportal` database, the application user and the test user on first start):
 
 ```powershell
 docker compose up -d mysql
-docker compose ps
+docker compose ps          # wait until mysql shows "(healthy)"
 ```
 
-Wait until `STATUS` shows **`(healthy)`** (about 30–60 seconds the first time). Run `docker compose ps` again to check.
+> **Upgrading from Phase 1?** Your database volume already exists, so also run the (safe, repeatable)
+> setup script once to create the automated-test user:
+> `docker compose exec mysql bash /opt/blueportal/db/setup-app-database.sh`
 
-**3. Import the employees database** (about 3 minutes; validation runs automatically at the end):
+**3. Import the employees database** (first time only; about 3 minutes, validated automatically):
 
 ```powershell
 docker compose exec mysql bash /opt/blueportal/db/import-employees.sh
 ```
 
-The import must end with:
+It must end with `RESULT: PASS`.
 
-```
-[blueportal-db] RESULT: PASS - employees database is complete and matches the published checksums.
-```
-
-**4. Verify the application user's permissions:**
+**4. Build and start the web application:**
 
 ```powershell
-docker compose exec mysql bash /opt/blueportal/db/verify-app-database.sh
+docker compose up -d --build app
+docker compose ps          # wait until app shows "(healthy)"
 ```
 
-It must end with `RESULT: PASS`.
+**5. Open BluePortal:** <http://localhost:8000>
+
+## Using the application
+
+| Page | URL | What it shows |
+|---|---|---|
+| HR dashboard | <http://localhost:8000/> | Current workforce, departments, average tenure, former employees; headcount by department and job title; hires per year; gender split (aggregate only); latest hires; departments table |
+| Employee directory | <http://localhost:8000/employees/> | Search by name (`geo fac` finds Georgi Facello) or employee number; filter by department, job title, status (current / former / all); sort; 25/50/100 rows per page |
+| Employee profile | e.g. <http://localhost:8000/employees/10001/> | Employment details, department manager, job title history, department history, management roles, timeline |
+| Departments | <http://localhost:8000/departments/> | All departments with manager, headcount and share |
+| Department details | e.g. <http://localhost:8000/departments/d005/> | Headcount, manager history, job titles, searchable/paginated staff list |
+| Health check | <http://localhost:8000/healthz/> | `{"status": "ok"}` when both databases are reachable |
+
+**Not shown yet, by design:** salary history, date of birth and gender of individuals. They are
+restricted until sign-in and role-based access control exist (Phase 3). Every profile shows a
+"Restricted information" panel explaining this.
+
+There is **no sign-in yet** (Phase 3). The app is only reachable from this computer (`127.0.0.1`).
+Light and dark themes follow your Windows setting; use the moon button to switch.
 
 ## Everyday commands
 
 | Task | Command |
 |---|---|
-| Start the database | `docker compose up -d mysql` |
-| Check status / health | `docker compose ps` |
+| Start everything | `docker compose up -d` |
+| Rebuild and restart the app after code changes | `docker compose up -d --build app` |
+| Status / health | `docker compose ps` |
+| Application logs | `docker compose logs app --tail 50` |
+| Run the automated tests | `docker compose run --rm tests` |
+| Time the main queries against the real data (read-only) | `docker compose exec app python manage.py check_hr_queries` |
+| Recompute cached statistics | `docker compose exec app python manage.py warm_hr_cache --refresh` |
 | Full validation of `employees` (counts + SHA-2 + schema) | `docker compose exec mysql bash /opt/blueportal/db/verify-employees.sh` |
-| Check app user permissions | `docker compose exec mysql bash /opt/blueportal/db/verify-app-database.sh` |
-| Re-apply app database/user setup (idempotent, e.g. after a password change) | `docker compose exec mysql bash /opt/blueportal/db/setup-app-database.sh` |
-| Open a MySQL shell as root (asks for the password from `.env`) | `docker compose exec mysql mysql -uroot -p` |
-| View MySQL logs | `docker compose logs mysql --tail 50` |
+| Check the app user's permissions | `docker compose exec mysql bash /opt/blueportal/db/verify-app-database.sh` |
+| Check the test user's isolation | `docker compose exec mysql bash /opt/blueportal/db/verify-test-database-user.sh` |
+| Re-apply DB users/grants (idempotent) | `docker compose exec mysql bash /opt/blueportal/db/setup-app-database.sh` |
+| Open a MySQL shell as root (asks for the password in `.env`) | `docker compose exec mysql mysql -uroot -p` |
 | Stop (keeps all data) | `docker compose stop` |
-| Stop and remove container (keeps all data in the volume) | `docker compose down` |
+| Stop and remove containers (keeps all data) | `docker compose down` |
 
-Connecting a GUI tool (DBeaver, MySQL Workbench) from Windows: host `127.0.0.1`,
-port `3306` (or your `MYSQL_HOST_PORT`), user `blueportal_app`, password from `.env`.
+## Automated tests
+
+```powershell
+docker compose run --rm tests
+```
+
+The suite (104 tests) covers the dashboard, directory (search, filters, pagination, escaping),
+profiles (history, 404s, **no salary or sensitive data rendered**), departments, chart helpers,
+security headers, the database router, the read-only guard, and the test-isolation safeguards.
+It also checks query counts so pages cannot develop "one query per row" problems.
+
+**The tests can never touch the real data.** They:
+
+- run as a separate MySQL user, `blueportal_test`, that has **no access at all** to `employees`
+  or `blueportal` (MySQL itself refuses it; one test proves this on every run);
+- use two throw-away databases, `test_blueportal` and `test_blueportal_employees`, created and
+  dropped by Django, with a small 10-employee fixture;
+- refuse to start if any database name or user in the test settings is unsafe;
+- never receive the application's password (the `tests` service is only given the test user's).
 
 ## Resetting the database (destructive)
 
@@ -195,8 +237,9 @@ port `3306` (or your `MYSQL_HOST_PORT`), user `blueportal_app`, password from `.
 
 ```powershell
 docker compose down -v        # -v deletes the "blueportal_mysql_data" volume
-docker compose up -d mysql    # fresh, empty server (re-creates blueportal DB + user)
+docker compose up -d mysql    # fresh, empty server (re-creates blueportal DB + users)
 docker compose exec mysql bash /opt/blueportal/db/import-employees.sh
+docker compose up -d app
 ```
 
 To re-import **only** `employees` (keeps `blueportal`), there is a deliberate `--force` flag.
@@ -204,29 +247,38 @@ It drops and re-creates the `employees` database:
 
 ```powershell
 docker compose exec mysql bash /opt/blueportal/db/import-employees.sh --force
+docker compose exec app python manage.py warm_hr_cache --refresh
 ```
 
 ## Troubleshooting
 
 | Symptom | Cause / fix |
 |---|---|
-| `Set MYSQL_ROOT_PASSWORD in .env` | `.env` is missing. Run step 1 of the setup. |
-| `port is already allocated` on 3306 | Another MySQL is running. Set `MYSQL_HOST_PORT=3307` in `.env` and run `docker compose up -d mysql` again. |
+| `Set DJANGO_SECRET_KEY in .env` (or another variable) | Run `powershell -ExecutionPolicy Bypass -File .\scripts\new-env.ps1`; it adds missing settings. |
+| `docker compose run --rm tests` fails with "Access denied for user 'blueportal_test'" | The test user does not exist yet. Run `docker compose up -d mysql`, then `setup-app-database.sh` (see "Upgrading from Phase 1"). |
+| `port is already allocated` (3306 or 8000) | Another program uses the port. Set `MYSQL_HOST_PORT` or `APP_HOST_PORT` in `.env`, then `docker compose up -d`. |
+| The app shows "Server error" or `/healthz/` reports `degraded` | Check `docker compose logs app`. Usually MySQL is not running or `employees` was not imported. |
+| The first visit to a new filter combination takes about a second | Expected: the count over 300,000 rows is computed once, then cached (see docs/database.md). |
 | `Missing /test_db/employees.sql` | `TEST_DB_PATH` in `.env` does not point at your test_db clone. |
 | Import refuses: `already exists ... Not re-importing` | Working as designed: the data is already there. Run `verify-employees.sh` instead. |
 | `$'\r': command not found` | A script got Windows line endings. Run `git add --renormalize .` or re-clone (`.gitattributes` forces LF). |
-| First start failed (e.g. bad password format), container keeps restarting | Fix `.env`, then run `docker compose down -v` (removes the half-initialised volume) and start again. |
-| `blueportal_app` login fails after changing its password in `.env` | Run `docker compose up -d mysql` (recreates the container with the new value), then `setup-app-database.sh`. |
+| First MySQL start failed, container keeps restarting | Fix `.env`, then `docker compose down -v` (removes the half-initialised volume) and start again. |
 
 ## Security notes
 
 - **Secrets** live only in `.env`, which Git ignores. `.env.example` contains placeholders only.
-- **MySQL is bound to `127.0.0.1`**, so it is reachable from this computer only, not from your network.
-- **Least privilege:** the application user `blueportal_app` is read-only on `employees`,
-  owns only `blueportal` (and Django's `test_blueportal` test database), and has no global privileges.
-- **Original data is protected three ways:** the test_db folder is mounted read-only, the import
-  script refuses to overwrite existing data, and the app user cannot write to `employees`.
-- Database scripts pass credentials through a private temporary file, never on the command line.
+- **Local-only ports:** MySQL (`3306`) and the app (`8000`) are bound to `127.0.0.1`.
+- **Three layers protect the original data:** (1) MySQL privileges: the app user is read-only on
+  `employees`; (2) the app's `employees` connection is a `READ ONLY` session; (3) the HR models refuse
+  `save()` / `update()` / `delete()` in code.
+- **Least privilege per service:** the app container receives only the app user's password; the
+  test container only the test user's; neither receives the MySQL root password.
+- **No sensitive personal data is displayed** until RBAC exists: salary history has no URL at all,
+  and date of birth / gender are not rendered (aggregate gender statistics only).
+- **Security headers:** `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: same-origin`, `Cross-Origin-Opener-Policy`, HttpOnly cookies. HTTPS-only settings
+  are enabled in Phase 4 with Caddy.
+- The app container runs as an unprivileged user, not root.
 - Known limitation (local development): Docker shows container environment variables, including
   passwords, to anyone with Docker access on this machine. Docker secrets are a future hardening step.
 
@@ -236,9 +288,9 @@ docker compose exec mysql bash /opt/blueportal/db/import-employees.sh --force
 |---|---|---|
 | **0** | Repository structure, README, `.gitignore`, `.env.example`, Docker Compose, first commit | ✅ Done |
 | **1** | MySQL 8.4, import + validate `employees`, separate `blueportal` DB, restricted user | ✅ Done |
-| 2 | Django 5.2 project skeleton, HR dashboard, employee directory (search/filter/pagination), profiles, departments | Next |
-| 3 | Keycloak SSO (OIDC), Employee/HR/Administrator roles, backend RBAC, salary/sensitive-data restrictions, audit-logging foundation | Planned |
-| 4 | HTTPS/TLS via Caddy, secure cookies, security headers | Planned |
+| **2** | Django 5.2 app: HR dashboard, employee directory, profiles, departments, design system, tests | ✅ Done |
+| 3 | Keycloak SSO (OIDC), Employee/HR/Administrator roles, backend RBAC, salary/sensitive-data access, audit-logging foundation | Next |
+| 4 | HTTPS/TLS via Caddy, secure cookies, HSTS | Planned |
 | 5 | HR ticketing: submit, assign, status workflow, comments, resolution | Planned |
 | 6 | HR document repository with role-based access | Planned |
 | 7 | Jenkins CI/CD (test → build → deploy), Jenkins login via Keycloak (if practical) | Planned |

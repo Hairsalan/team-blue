@@ -1,0 +1,67 @@
+"""
+Isolated settings for the automated test suite.
+
+Safety model - tests can never touch the real data:
+
+1. Both database aliases point ONLY at throw-away databases
+   (test_blueportal, test_blueportal_employees). The real names
+   "blueportal" and "employees" do not appear here at all.
+2. Tests connect as a dedicated MySQL user (blueportal_test) that has
+   privileges on those two test databases and NOTHING else. MySQL itself
+   refuses any access to the real "employees" or "blueportal" databases.
+3. check_test_databases() refuses to start if a database name or user is
+   unsafe; the test runner repeats the check before creating databases.
+
+Run with:  docker compose run --rm tests
+"""
+
+from .settings import *  # noqa: F401,F403
+from .settings import APP_DB_NAME, APP_DB_USER, DB_HOST, DB_PORT, EMPLOYEES_DB_NAME, env, env_required
+from .test_safety import check_test_databases
+
+BLUEPORTAL_TEST_SETTINGS = True
+
+# Small fixtures must be inserted into the isolated HR test database.
+HR_DATA_WRITABLE = True
+
+TEST_DB_USER = env("BLUEPORTAL_TEST_DB_USER", "blueportal_test")
+TEST_DB_PASSWORD = env_required("BLUEPORTAL_TEST_DB_PASSWORD")
+
+
+def _test_database(name):
+    return {
+        "ENGINE": "django.db.backends.mysql",
+        "NAME": name,
+        "USER": TEST_DB_USER,
+        "PASSWORD": TEST_DB_PASSWORD,
+        "HOST": DB_HOST,
+        "PORT": DB_PORT,
+        "OPTIONS": {"charset": "utf8mb4"},
+        "TEST": {"NAME": name, "CHARSET": "utf8mb4", "COLLATION": "utf8mb4_0900_ai_ci"},
+    }
+
+
+DATABASES = {
+    "default": _test_database("test_blueportal"),
+    "employees": _test_database("test_blueportal_employees"),
+}
+
+PROTECTED_DATABASE_NAMES = {APP_DB_NAME, EMPLOYEES_DB_NAME}
+FORBIDDEN_TEST_DB_USERS = {APP_DB_USER, "root"}
+
+check_test_databases(
+    DATABASES,
+    protected_names=PROTECTED_DATABASE_NAMES,
+    forbidden_users=FORBIDDEN_TEST_DB_USERS,
+)
+
+# Tests must not share cached results between each other.
+CACHES = {"default": {"BACKEND": "django.core.cache.backends.dummy.DummyCache"}}
+
+# No collectstatic manifest needed in tests.
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+}
+
+PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]  # speed only; test data

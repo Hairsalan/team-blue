@@ -1,0 +1,131 @@
+{% extends "core/base.html" %}
+{% load humanize bp_tags %}
+{% block title %}{{ employee.full_name }}{% endblock %}
+
+{% block header %}
+<div class="page-header">
+  <div>
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><ol><li><a href="{% url 'dashboard:index' %}">Dashboard</a></li><li><a href="{% url 'directory:list' %}">Employee directory</a></li><li aria-current="page">{{ employee.full_name }}</li></ol></nav>
+    <h1 class="visually-hidden">{{ employee.full_name }}</h1>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<section class="card profile-head" aria-label="Employee summary">
+  <span class="avatar avatar--lg" aria-hidden="true">{{ employee.initials }}</span>
+  <div class="profile-head__main">
+    <p class="profile-head__name">{{ employee.full_name }}</p>
+    <p class="profile-head__role">
+      {{ profile.latest_title.title|default:"No title on record" }}{% if profile.latest_assignment %} · <a href="{% url 'departments:detail' profile.latest_assignment.department_id %}">{{ profile.latest_assignment.department.dept_name }}</a>{% endif %}
+    </p>
+    <div class="profile-head__badges">
+      {% if profile.is_current %}<span class="badge badge--good"><span class="dot" aria-hidden="true"></span>Current employee</span>{% else %}<span class="badge badge--neutral">Former employee</span>{% endif %}
+      {% if profile.is_manager %}<span class="badge badge--accent">{% icon 'star' 12 %}Department manager</span>{% endif %}
+      <span class="badge badge--outline">#{{ employee.emp_no }}</span>
+    </div>
+  </div>
+  <div class="profile-head__facts">
+    <div><p class="fact__label">Hired</p><p class="fact__value">{{ employee.hire_date|date:"d M Y" }}</p></div>
+    <div><p class="fact__label">Tenure</p><p class="fact__value">{% if profile.tenure_years is not None %}{{ profile.tenure_years|floatformat:1 }} yrs{% else %}—{% endif %}</p></div>
+  </div>
+</section>
+
+<div class="grid grid--profile">
+  <div class="stack">
+    <section class="card" aria-labelledby="employment-title">
+      <div class="card__header"><h2 class="card__title" id="employment-title">Employment details</h2></div>
+      <div class="card__body">
+        <dl class="details">
+          <div><dt>Employee number</dt><dd>{{ employee.emp_no }}</dd></div>
+          <div><dt>Status</dt><dd>{% if profile.is_current %}Current{% else %}Former · left {{ profile.end_date|date:"d M Y" }}{% endif %}</dd></div>
+          <div><dt>{% if profile.is_current %}Current title{% else %}Last title{% endif %}</dt><dd>{{ profile.latest_title.title|default:"—" }}</dd></div>
+          <div><dt>{% if profile.is_current %}Department{% else %}Last department{% endif %}</dt><dd>{% if profile.latest_assignment %}<a href="{% url 'departments:detail' profile.latest_assignment.department_id %}">{{ profile.latest_assignment.department.dept_name }}</a>{% else %}—{% endif %}</dd></div>
+          <div><dt>Hire date</dt><dd>{{ employee.hire_date|date:"d F Y" }}</dd></div>
+          <div><dt>Tenure</dt><dd>{% if profile.tenure_years is not None %}{{ profile.tenure_years|floatformat:1 }} years{% if profile.is_current %} <span class="muted">(at {{ profile.as_of|date:"d M Y" }} snapshot)</span>{% endif %}{% else %}—{% endif %}</dd></div>
+          <div><dt>Department manager</dt><dd>{% if profile.department_manager %}<a href="{% url 'directory:detail' profile.department_manager.emp_no %}">{{ profile.department_manager.full_name }}</a>{% elif profile.is_manager %}Manages this department{% else %}<span class="muted">—</span>{% endif %}</dd></div>
+          <div><dt>Departments worked in</dt><dd>{{ profile.department_history|length }}</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="titles-title">
+      <div class="card__header"><div><h2 class="card__title" id="titles-title">Job title history</h2><p class="card__subtitle">{{ profile.title_history|length }} title{{ profile.title_history|length|pluralize }}</p></div></div>
+      <div class="card__body--flush">
+        <div class="table-wrap">
+          <table class="table table--compact">
+            <thead><tr><th scope="col">Title</th><th scope="col">From</th><th scope="col">To</th></tr></thead>
+            <tbody>
+              {% for row in profile.title_history reversed %}
+              <tr><td>{{ row.title }}{% if row.is_current %} <span class="badge badge--good">Current</span>{% endif %}</td><td class="nowrap">{{ row.from_date|date:"d M Y" }}</td><td class="nowrap">{{ row.to_date|end_date }}</td></tr>
+              {% empty %}<tr><td colspan="3" class="muted">No title history recorded.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="depts-title">
+      <div class="card__header"><div><h2 class="card__title" id="depts-title">Department history</h2><p class="card__subtitle">{{ profile.department_history|length }} assignment{{ profile.department_history|length|pluralize }}</p></div></div>
+      <div class="card__body--flush">
+        <div class="table-wrap">
+          <table class="table table--compact">
+            <thead><tr><th scope="col">Department</th><th scope="col">From</th><th scope="col">To</th></tr></thead>
+            <tbody>
+              {% for row in profile.department_history reversed %}
+              <tr><td><a href="{% url 'departments:detail' row.department_id %}">{{ row.department.dept_name }}</a>{% if row.is_current %} <span class="badge badge--good">Current</span>{% endif %}</td><td class="nowrap">{{ row.from_date|date:"d M Y" }}</td><td class="nowrap">{{ row.to_date|end_date }}</td></tr>
+              {% empty %}<tr><td colspan="3" class="muted">No department history recorded.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    {% if profile.management_history %}
+    <section class="card" aria-labelledby="mgmt-title">
+      <div class="card__header"><h2 class="card__title" id="mgmt-title">Management roles</h2></div>
+      <div class="card__body--flush">
+        <div class="table-wrap">
+          <table class="table table--compact">
+            <thead><tr><th scope="col">Department</th><th scope="col">From</th><th scope="col">To</th></tr></thead>
+            <tbody>
+              {% for term in profile.management_history reversed %}
+              <tr><td><a href="{% url 'departments:detail' term.department_id %}">{{ term.department.dept_name }}</a></td><td class="nowrap">{{ term.from_date|date:"d M Y" }}</td><td class="nowrap">{{ term.to_date|end_date }}</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+    {% endif %}
+  </div>
+
+  <div class="stack">
+    <section class="card" aria-labelledby="timeline-title">
+      <div class="card__header"><h2 class="card__title" id="timeline-title">Employment timeline</h2></div>
+      <div class="card__body">
+        <ol class="timeline">
+          {% for event in profile.timeline %}
+          <li data-kind="{{ event.kind }}"><span class="timeline__date">{{ event.date|date:"d M Y" }}</span><span class="timeline__label">{{ event.label }}</span></li>
+          {% endfor %}
+        </ol>
+      </div>
+    </section>
+
+    <section class="card restricted" aria-labelledby="restricted-title" data-restricted="sensitive-data">
+      <span class="restricted__icon" aria-hidden="true">{% icon 'lock' 18 %}</span>
+      <div>
+        <h2 class="restricted__title" id="restricted-title">Restricted information</h2>
+        <p>Sensitive personal and pay data is hidden until sign-in and role-based access control are enabled (Phase 3). It will then be visible to HR staff only, and every view will be audited.</p>
+        <ul>
+          <li>Salary history</li>
+          <li>Date of birth</li>
+          <li>Gender</li>
+        </ul>
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}

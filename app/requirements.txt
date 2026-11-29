@@ -1,0 +1,7 @@
+# BluePortal Python dependencies (installed inside the Docker image).
+# Exact versions verified in Phase 2; upgrade deliberately and re-run the tests.
+Django==5.2.19            # 5.2 LTS
+mysqlclient==2.2.8        # MySQL driver recommended by Django
+gunicorn==23.0.0          # production WSGI server
+whitenoise==6.12.0        # serves static files from the app container
+# Installed automatically by Django: asgiref 3.13.0, sqlparse 0.6.1

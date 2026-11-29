@@ -1,0 +1,25 @@
+{% load humanize bp_tags %}{# Expects: page_obj, page_range #}
+<div class="results-bar">
+  <p class="results-count">
+    {% if page_obj.paginator.count %}
+      Showing <strong>{{ page_obj.start_index|intcomma }}–{{ page_obj.end_index|intcomma }}</strong> of <strong>{{ page_obj.paginator.count|intcomma }}</strong>
+    {% else %}No results{% endif %}
+  </p>
+  {% if page_obj.paginator.num_pages > 1 %}
+  <nav aria-label="Pagination">
+    <ul class="pagination">
+      <li>{% if page_obj.has_previous %}<a href="{% querystring page=page_obj.previous_page_number %}" aria-label="Previous page">{% icon 'chevron-left' 16 %}</a>{% else %}<span class="is-disabled" aria-hidden="true">{% icon 'chevron-left' 16 %}</span>{% endif %}</li>
+      {% for number in page_range %}
+        {% if number == page_obj.paginator.ELLIPSIS %}
+          <li><span aria-hidden="true">…</span></li>
+        {% elif number == page_obj.number %}
+          <li><span aria-current="page">{{ number|intcomma }}</span></li>
+        {% else %}
+          <li><a href="{% querystring page=number %}">{{ number|intcomma }}</a></li>
+        {% endif %}
+      {% endfor %}
+      <li>{% if page_obj.has_next %}<a href="{% querystring page=page_obj.next_page_number %}" aria-label="Next page">{% icon 'chevron-right' 16 %}</a>{% else %}<span class="is-disabled" aria-hidden="true">{% icon 'chevron-right' 16 %}</span>{% endif %}</li>
+    </ul>
+  </nav>
+  {% endif %}
+</div>

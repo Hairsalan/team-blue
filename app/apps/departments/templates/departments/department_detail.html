@@ -1,0 +1,106 @@
+{% extends "core/base.html" %}
+{% load humanize bp_tags %}
+{% block title %}{{ department.dept_name }}{% endblock %}
+
+{% block header %}
+<div class="page-header">
+  <div>
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><ol><li><a href="{% url 'dashboard:index' %}">Dashboard</a></li><li><a href="{% url 'departments:list' %}">Departments</a></li><li aria-current="page">{{ department.dept_name }}</li></ol></nav>
+    <h1 class="page-title">{{ department.dept_name }}</h1>
+    <p class="page-subtitle">Department {{ department.dept_no }}</p>
+  </div>
+  <div class="page-actions">
+    <a class="btn btn--secondary" href="{% url 'directory:list' %}?department={{ department.dept_no }}">{% icon 'users' 16 %}Open in directory</a>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<section class="kpi-grid" aria-label="Department figures">
+  <article class="card kpi">
+    <p class="kpi__label">Current headcount</p>
+    <p class="kpi__value">{{ overview.headcount|intcomma }}</p>
+    <p class="kpi__meta">{{ overview.share|pct }} of the workforce</p>
+  </article>
+  <article class="card kpi">
+    <p class="kpi__label">All-time staff</p>
+    <p class="kpi__value">{{ overview.all_time|intcomma }}</p>
+    <p class="kpi__meta">employees ever assigned here</p>
+  </article>
+  <article class="card kpi">
+    <p class="kpi__label">Current manager</p>
+    <p class="kpi__value kpi__value--sm">{% if overview.manager_emp_no %}<a href="{% url 'directory:detail' overview.manager_emp_no %}">{{ overview.manager_name }}</a>{% else %}Vacant{% endif %}</p>
+    <p class="kpi__meta">{% if overview.manager_since %}since {{ overview.manager_since|date:"d M Y" }}{% else %}&nbsp;{% endif %}</p>
+  </article>
+  <article class="card kpi">
+    <p class="kpi__label">Managers over time</p>
+    <p class="kpi__value">{{ managers|length }}</p>
+    <p class="kpi__meta">recorded management terms</p>
+  </article>
+</section>
+
+<div class="grid grid--3-2">
+  <section class="card" aria-labelledby="dept-titles">
+    <div class="card__header"><div><h2 class="card__title" id="dept-titles">Job titles in this department</h2><p class="card__subtitle">Current employees</p></div></div>
+    <div class="card__body">
+      {% if title_bars %}{% include "core/charts/bar_list.html" with rows=title_bars %}{% else %}<p class="muted">No current employees.</p>{% endif %}
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="dept-managers">
+    <div class="card__header"><h2 class="card__title" id="dept-managers">Manager history</h2></div>
+    <div class="card__body--flush">
+      <div class="table-wrap">
+        <table class="table table--compact">
+          <thead><tr><th scope="col">Manager</th><th scope="col">From</th><th scope="col">To</th></tr></thead>
+          <tbody>
+            {% for term in managers %}
+            <tr>
+              <td><a href="{% url 'directory:detail' term.employee_id %}">{{ term.employee.full_name }}</a>{% if term.is_current %} <span class="badge badge--good">Current</span>{% endif %}</td>
+              <td class="nowrap">{{ term.from_date|date:"d M Y" }}</td>
+              <td class="nowrap">{{ term.to_date|end_date }}</td>
+            </tr>
+            {% empty %}<tr><td colspan="3" class="muted">No managers recorded.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</div>
+
+<section class="card" aria-labelledby="dept-staff">
+  <div class="card__header">
+    <div><h2 class="card__title" id="dept-staff">Employees</h2><p class="card__subtitle">Staff assigned to {{ department.dept_name }}</p></div>
+  </div>
+  <div class="filters">
+    <nav class="tabs" aria-label="Employee status">
+      {% for value, label in status_tabs %}
+        <a href="{% querystring status=value page=None %}"{% if value == status %} aria-current="page"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </nav>
+    <form method="get" class="filters__inline" role="search" aria-label="Search this department" data-autosubmit>
+      <input type="hidden" name="status" value="{{ status }}">
+      <div class="field field--grow">
+        <label class="visually-hidden" for="dept-q">Search in {{ department.dept_name }}</label>
+        <input id="dept-q" type="search" name="q" value="{{ q }}" maxlength="60" placeholder="Search {{ department.dept_name }} by name or number">
+      </div>
+      <div class="field">
+        <label class="visually-hidden" for="dept-sort">Sort by</label>
+        <select id="dept-sort" name="sort">
+          {% for value, label in sort_options %}<option value="{{ value }}"{% if value == sort %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </div>
+    </form>
+  </div>
+  {% if employees %}
+    {% include "core/partials/employee_table.html" %}
+    {% include "core/partials/pagination.html" %}
+  {% else %}
+    <div class="empty divider-top">
+      <p class="empty__title">No employees found</p>
+      <p>Try another status or search term.</p>
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

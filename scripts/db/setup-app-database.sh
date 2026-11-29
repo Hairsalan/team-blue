@@ -51,10 +51,9 @@ GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES,
       CREATE TEMPORARY TABLES, LOCK TABLES, CREATE VIEW, SHOW VIEW
   ON \`${APP_DB_GRANT}\`.* TO '${APP_USER}'@'%';
 
--- 2) Throw-away database used by Django's automated test runner (CI/Jenkins).
-GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES,
-      CREATE TEMPORARY TABLES, LOCK TABLES, CREATE VIEW, SHOW VIEW
-  ON \`${TEST_DB_GRANT}\`.* TO '${APP_USER}'@'%';
+-- 2) Automated tests run as the separate test user (below), never as the
+--    application user. Remove the Phase 1 test-database grant if present.
+REVOKE IF EXISTS ALL PRIVILEGES ON \`${TEST_DB_GRANT}\`.* FROM '${APP_USER}'@'%';
 
 -- 3) Original employees sample database: READ-ONLY.
 GRANT SELECT, SHOW VIEW ON \`${EMPLOYEES_DB}\`.* TO '${APP_USER}'@'%';
@@ -62,4 +61,34 @@ SQL
 
 log "Grants now in effect for '${APP_USER}'@'%':"
 mysql_root -N -B -e "SHOW GRANTS FOR '${APP_USER}'@'%'" | sed 's/^/    /'
+
+# -------------------------------------------------------------------------
+# Dedicated automated-test user (Phase 2+). It can only use two throw-away
+# databases and has NO access to "employees" or "blueportal", so the test
+# suite physically cannot read or modify real data.
+# -------------------------------------------------------------------------
+TEST_USER="${BLUEPORTAL_TEST_DB_USER:-blueportal_test}"
+if [ -n "${BLUEPORTAL_TEST_DB_PASSWORD:-}" ]; then
+  require_safe_password   BLUEPORTAL_TEST_DB_PASSWORD "$BLUEPORTAL_TEST_DB_PASSWORD"
+  require_safe_identifier BLUEPORTAL_TEST_DB_USER     "$TEST_USER"
+  [ "$TEST_USER" != "$APP_USER" ] && [ "$TEST_USER" != "root" ] \
+    || fail "BLUEPORTAL_TEST_DB_USER must differ from the application and root users."
+
+  log "Configuring automated-test user '${TEST_USER}'..."
+  mysql_root <<SQL
+CREATE USER IF NOT EXISTS '${TEST_USER}'@'%' IDENTIFIED BY '${BLUEPORTAL_TEST_DB_PASSWORD}';
+ALTER USER '${TEST_USER}'@'%' IDENTIFIED BY '${BLUEPORTAL_TEST_DB_PASSWORD}';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES,
+      CREATE TEMPORARY TABLES, LOCK TABLES, CREATE VIEW, SHOW VIEW
+  ON \`test\\_blueportal\`.* TO '${TEST_USER}'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES,
+      CREATE TEMPORARY TABLES, LOCK TABLES, CREATE VIEW, SHOW VIEW
+  ON \`test\\_blueportal\\_employees\`.* TO '${TEST_USER}'@'%';
+SQL
+  log "Grants now in effect for '${TEST_USER}'@'%':"
+  mysql_root -N -B -e "SHOW GRANTS FOR '${TEST_USER}'@'%'" | sed 's/^/    /'
+else
+  log "BLUEPORTAL_TEST_DB_PASSWORD not set: skipping the automated-test user."
+fi
+
 log "Application database setup complete."
