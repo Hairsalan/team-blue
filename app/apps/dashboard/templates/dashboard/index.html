@@ -94,7 +94,7 @@
       <div class="card__body">
         <div class="segbar" role="img" aria-label="{% for part in gender_segments %}{{ part.tip }}{% if not forloop.last %}; {% endif %}{% endfor %}">
           {% for part in gender_segments %}
-            <span class="segbar__part" data-slot="{{ part.slot }}" style="--share: {{ part.width }}" data-tip="{{ part.tip }}">{% if part.show_label %}{{ part.share|floatformat:1 }}%{% endif %}</span>
+            <span class="segbar__part" data-slot="{{ part.slot }}" data-share="{{ part.width }}" data-tip="{{ part.tip }}">{% if part.show_label %}{{ part.share|floatformat:1 }}%{% endif %}</span>
           {% endfor %}
         </div>
         <ul class="legend">
@@ -155,7 +155,7 @@
             <td><a class="person__name" href="{% url 'departments:detail' dept.dept_no %}">{{ dept.name }}</a> <span class="person__meta">{{ dept.dept_no }}</span></td>
             <td>{% if dept.manager_emp_no %}<a href="{% url 'directory:detail' dept.manager_emp_no %}">{{ dept.manager_name }}</a>{% else %}<span class="muted">Vacant</span>{% endif %}</td>
             <td class="num">{{ dept.headcount|intcomma }}</td>
-            <td class="hide-sm"><div class="meter"><span class="meter__track"><span class="meter__fill" style="--fraction: {{ dept.fraction }}"></span></span><span class="meter__value">{{ dept.share|pct }}</span></div></td>
+            <td class="hide-sm"><div class="meter"><span class="meter__track"><span class="meter__fill" data-fraction="{{ dept.fraction }}"></span></span><span class="meter__value">{{ dept.share|pct }}</span></div></td>
             <td class="num hide-sm">{{ dept.all_time|intcomma }}</td>
           </tr>
           {% endfor %}

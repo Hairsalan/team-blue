@@ -1,0 +1,56 @@
+2026-11-29 10:00 UTC
+$ python .\scripts\jenkins\verify-jenkins.py
+  INFO  Jenkins at https://jenkins.blueportal.localhost, security mode 'oidc'
+[Jenkins transport security]
+  PASS  jenkins.blueportal.localhost: certificate verified against the local CA (TLSv1.3)
+  PASS  http:// redirects to https://
+  PASS  HSTS is sent for Jenkins
+  PASS  Jenkins/Keycloak HTTP port 8080 is not reachable from the host (only via Caddy)
+  PASS  Jenkins TCP agent port 50000 is not reachable from the host (only via Caddy)
+
+[anonymous visitor]
+  PASS  anonymous API access is refused
+  PASS  anonymous cannot see the pipeline job
+  PASS  an unauthenticated visitor is only 'anonymous'
+
+[break-glass administrator 'jenkins-recovery' (oidc mode)]
+  PASS  Jenkins login page offers the local username/password form
+  PASS  break-glass account signs in
+  PASS  break-glass account is a Jenkins administrator (/manage)
+  PASS  Jenkins session cookie is Secure and HttpOnly
+  PASS  a wrong break-glass password is refused
+
+[admin.demo: Jenkins administrator]
+  PASS  admin.demo: Jenkins sends the browser to the Keycloak login (client 'jenkins', PKCE S256, https callback)
+  PASS  admin.demo is signed in to Jenkins via Keycloak
+  PASS  admin.demo receives the Keycloak role jenkins-admin
+  PASS  admin.demo can administer Jenkins (/manage)
+  PASS  build agent 'blueportal-docker' is connected
+  PASS  the controller itself has 0 executors (no builds on the controller)
+  PASS  pipeline job uses the repository Jenkinsfile from main
+  PASS  pipeline job polls the repository (SCM polling trigger)
+  PASS  Docker agent accepts only the blueportal-pipeline job (job restriction)
+  PASS  no secret appears on Jenkins' System Information page
+
+[hr.demo: Jenkins developer]
+  PASS  hr.demo: Jenkins sends the browser to the Keycloak login (client 'jenkins', PKCE S256, https callback)
+  PASS  hr.demo is signed in with the role jenkins-developer
+  PASS  hr.demo can see the pipeline and start it ('Build Now')
+  PASS  hr.demo cannot administer Jenkins (/manage is 403)
+  PASS  hr.demo cannot change the job (configure is 403)
+  PASS  hr.demo cannot use the script console (403)
+  PASS  hr.demo does not hold the jenkins-admin role
+
+[employee.demo: no Jenkins access]
+  PASS  employee.demo: Jenkins sends the browser to the Keycloak login (client 'jenkins', PKCE S256, https callback)
+  PASS  employee.demo is authenticated by Keycloak but has no Jenkins role
+  PASS  employee.demo is refused (403, missing Overall/Read)
+  PASS  employee.demo cannot see the pipeline job
+  PASS  employee.demo cannot use the API
+
+[single sign-out]
+  PASS  Jenkins sign-out goes through Keycloak and back to Jenkins
+  PASS  Jenkins session is gone
+  PASS  Keycloak SSO session is gone (login form shown again)
+
+RESULT: 38/38 checks passed

@@ -2,7 +2,12 @@
 Upload validation. A file is accepted only if its extension AND its content
 match an allowed type, and it is within the configured size limit.
 
-- PDF:  must start with the "%PDF-" signature.
+- PDF:  must start with the "%PDF-" signature and must not contain active
+        content: JavaScript, launch actions, embedded files or rich media
+        (Phase 7). This checks the PDF's own dictionaries (names may be
+        #-escaped, which is decoded); content hidden inside compressed object
+        streams is not decompressed, so it complements but does not replace
+        an antivirus scan.
 - DOCX: must be a ZIP package containing [Content_Types].xml and
         word/document.xml, with no macros (vbaProject.bin / macroEnabled
         content types), a bounded number of entries and a bounded total
@@ -11,6 +16,7 @@ match an allowed type, and it is within the configured size limit.
 
 import hashlib
 import os
+import re
 import zipfile
 
 from django.conf import settings
@@ -23,6 +29,9 @@ ALLOWED = {
 }
 DOCX_MAX_ENTRIES = 2000
 DOCX_MAX_UNCOMPRESSED = 200 * 1024 * 1024
+# PDF name objects that start scripts or programs, or carry other files.
+PDF_NAME = re.compile(rb"/([^\s/<>\[\]()%{}]+)")
+PDF_ACTIVE_NAMES = {b"JavaScript", b"JS", b"Launch", b"EmbeddedFile", b"EmbeddedFiles", b"RichMedia"}
 
 
 def human_size(size):
@@ -38,6 +47,16 @@ def clean_original_filename(name):
     stem, ext = os.path.splitext(base)
     stem = get_valid_filename(stem)[:150] or "document"
     return f"{stem}{ext.lower()}"
+
+
+def _check_pdf(fileobj):
+    fileobj.seek(0)
+    data = b"".join(fileobj.chunks())
+    for match in PDF_NAME.finditer(data):
+        name = re.sub(rb"#([0-9A-Fa-f]{2})", lambda m: bytes([int(m.group(1), 16)]), match.group(1))
+        if name in PDF_ACTIVE_NAMES:
+            raise ValidationError("PDF files with scripts, launch actions or attached files are not accepted. "
+                                  "Save or print the document as a plain PDF and upload it again.")
 
 
 def _check_docx(fileobj):
@@ -84,6 +103,8 @@ def validate_upload(uploaded):
 
     if extension == "pdf" and not head.startswith(b"%PDF-"):
         raise ValidationError("This file is not a valid PDF document.")
+    if extension == "pdf":
+        _check_pdf(uploaded)
     if extension == "docx":
         _check_docx(uploaded)
     uploaded.seek(0)

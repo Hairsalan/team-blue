@@ -1,0 +1,21 @@
+2026-11-29 09:57 UTC
+$ docker compose run --rm tests   (excerpt: summary lines; the full log lists every test)
+Found 246 test(s).
+Creating test database for alias 'default' ('test_blueportal')...
+Creating test database for alias 'employees' ('test_blueportal_employees')...
+System check identified no issues (0 silenced).
+Ran 246 tests in 15.621s
+OK
+Destroying test database for alias 'default' ('test_blueportal')...
+Destroying test database for alias 'employees' ('test_blueportal_employees')...
+
+Tests per application module:
+     72 accounts
+      9 administration
+     39 core
+      7 dashboard
+      8 departments
+     22 directory
+     18 documents
+     54 hr
+     17 tickets

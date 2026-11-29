@@ -116,6 +116,28 @@ class UploadTests(DocumentTestCase):
         self.assertEqual(self.stored_files(), [])  # nothing written to storage
         self.assertGreaterEqual(AuditEvent.objects.filter(action="document.upload", outcome="denied").count(), 6)
 
+    def test_pdfs_with_active_content_are_rejected(self):
+        # Phase 7: scripts, launch actions and embedded files (also #-escaped names).
+        client = self.client_for(self.hr)
+        cases = {
+            "script.pdf": b"%PDF-1.4\n1 0 obj << /Type /Catalog /OpenAction << /S /JavaScript /JS (app.alert(1)) >> >> endobj\n%%EOF\n",
+            "escaped.pdf": b"%PDF-1.4\n1 0 obj << /OpenAction << /S /J#61vaScript /J#53 (x) >> >> endobj\n%%EOF\n",
+            "launch.pdf": b"%PDF-1.4\n1 0 obj << /OpenAction << /S /Launch /F (cmd.exe) >> >> endobj\n%%EOF\n",
+            "attached.pdf": b"%PDF-1.4\n1 0 obj << /Names << /EmbeddedFiles 2 0 R >> >> endobj\n%%EOF\n",
+        }
+        for name, data in cases.items():
+            response = self.post_upload(client, upload(name, data, "application/pdf"), title=f"bad {name}")
+            self.assertContains(response, "PDF files with scripts, launch actions or attached files are not accepted",
+                                msg_prefix=name)
+        self.assertFalse(Document.objects.exists())
+        self.assertEqual(self.stored_files(), [])
+        self.assertEqual(AuditEvent.objects.filter(action="document.upload", outcome="denied").count(), 4)
+
+    def test_ordinary_pdf_names_are_not_mistaken_for_scripts(self):
+        pdf = b"%PDF-1.4\n1 0 obj << /Type /Catalog /JSONData (x) /Title (JavaScript guide) >> endobj\n%%EOF\n"
+        self.post_upload(self.client_for(self.hr), upload("guide.pdf", pdf, "application/pdf"))
+        self.assertEqual(Document.objects.count(), 1)
+
     @override_settings(DOCUMENT_MAX_UPLOAD_BYTES=1024)
     def test_oversized_files_are_rejected(self):
         response = self.post_upload(self.client_for(self.hr), upload("big.pdf", PDF + b"0" * 2048))

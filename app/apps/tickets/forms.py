@@ -19,7 +19,11 @@ class TicketUpdateForm(forms.Form):
 
     status = forms.ChoiceField(choices=Ticket.Status.choices)
     priority = forms.ChoiceField(choices=Ticket.Priority.choices)
-    assignee = forms.ChoiceField(required=False)
+    assignee = forms.ChoiceField(
+        required=False,
+        help_text="HR colleagues appear here after their first sign-in to BluePortal "
+                  "(accounts are created at first sign-in from Keycloak).",
+    )
 
     def __init__(self, *args, staff=(), **kwargs):
         super().__init__(*args, **kwargs)

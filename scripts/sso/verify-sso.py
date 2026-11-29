@@ -183,6 +183,12 @@ def transport_checks():
 
     status, headers = raw_status(APP + "/accounts/login/")
     check("BluePortal sends HSTS", "max-age=" in headers.get("Strict-Transport-Security", ""))
+    csp = headers.get("Content-Security-Policy", "")
+    check("BluePortal sends a strict Content-Security-Policy (scripts/styles only from itself, no 'unsafe-inline')",
+          "script-src 'self'" in csp and "style-src 'self'" in csp and "frame-ancestors 'none'" in csp
+          and "unsafe-inline" not in csp, csp)
+    check("BluePortal sends a Permissions-Policy (camera, microphone, geolocation off)",
+          all(f"{feature}=()" in headers.get("Permissions-Policy", "") for feature in ("camera", "microphone", "geolocation")))
     with urllib.request.urlopen(KEYCLOAK + "/realms/blueportal/.well-known/openid-configuration",
                                 context=TLS, timeout=15) as response:
         discovery = json.load(response)
