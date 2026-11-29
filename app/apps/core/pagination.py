@@ -1,10 +1,11 @@
 import hashlib
 
 from django.conf import settings
-from django.core.cache import cache
 from django.core.exceptions import EmptyResultSet
 from django.core.paginator import Paginator
 from django.utils.functional import cached_property
+
+from . import caching
 
 
 class CachedCountPaginator(Paginator):
@@ -24,9 +25,7 @@ class CachedCountPaginator(Paginator):
         except EmptyResultSet:
             return 0
         digest = hashlib.sha256(f"{queryset.db}|{sql}|{params!r}".encode()).hexdigest()
+        # The key covers the complete SQL and its parameters (every filter, search
+        # term, department, title and status); the value is a number only.
         key = f"bp:count:{digest}"
-        value = cache.get(key)
-        if value is None:
-            value = queryset.count()
-            cache.set(key, value, settings.HR_STATS_CACHE_SECONDS)
-        return value
+        return caching.get_or_compute(key, queryset.count, settings.HR_STATS_CACHE_SECONDS)

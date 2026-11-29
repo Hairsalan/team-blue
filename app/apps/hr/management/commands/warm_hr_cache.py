@@ -9,9 +9,9 @@ SELECT statements against the employees database.
 
 import time
 
-from django.core.cache import cache
 from django.core.management.base import BaseCommand
 
+from apps.core import caching
 from apps.core.pagination import CachedCountPaginator
 from apps.hr import selectors
 
@@ -25,10 +25,11 @@ class Command(BaseCommand):
     def handle(self, *args, refresh, **options):
         started = time.perf_counter()
         if refresh:
-            cache.clear()
+            caching.clear_all()  # BluePortal keys only (Redis + MySQL cache table)
         departments = selectors.list_departments()
         tasks = [
             ("snapshot date", selectors.snapshot_date),
+            ("departments", selectors.list_departments),
             ("job titles", selectors.job_titles),
             ("workforce totals", selectors.workforce_totals),
             ("average tenure", selectors.average_tenure_years),

@@ -55,8 +55,21 @@ check_test_databases(
     forbidden_users=FORBIDDEN_TEST_DB_USERS,
 )
 
-# Tests must not share cached results between each other.
-CACHES = {"default": {"BACKEND": "django.core.cache.backends.dummy.DummyCache"}}
+# Tests must not share cached results between each other: both tiers are off by
+# default. The Redis tests (apps/core/tests/test_redis_cache.py) switch to
+# REDIS_TEST_CACHE: a separate Redis ACL user that can only touch keys starting
+# with "blueportal-test:" (never the application's "blueportal:" keys), in
+# Redis database 1. Without REDIS_HOST those tests are skipped.
+_DUMMY = {"BACKEND": "django.core.cache.backends.dummy.DummyCache"}
+CACHES = {"default": _DUMMY, "fallback": _DUMMY}
+
+from .settings import REDIS_HOST, _redis_cache  # noqa: E402
+
+REDIS_TEST_CACHE = (_redis_cache(env("REDIS_TEST_USERNAME", "blueportal_test"), "REDIS_TEST_PASSWORD", 1, "blueportal-test")
+                    if REDIS_HOST else None)
+if REDIS_TEST_CACHE and "//blueportal_test:" not in REDIS_TEST_CACHE["LOCATION"]:
+    raise RuntimeError("The tests must use the restricted Redis user blueportal_test.")
+REDIS_RETRY_SECONDS = 2
 
 # No collectstatic manifest needed in tests.
 STORAGES = {

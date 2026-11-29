@@ -43,6 +43,13 @@ health_of() {  # health (or state) of a service's container
   docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id"
 }
 
+ensure_redis() {  # Phase 8: start the Redis cache if it is not running, then wait for it
+  if [ "$(health_of redis)" != healthy ]; then
+    compose up --detach --no-deps redis >/dev/null
+  fi
+  wait_healthy redis 60
+}
+
 wait_healthy() {  # wait_healthy SERVICE SECONDS
   local status="" waited=0
   while [ "$waited" -lt "$2" ]; do

@@ -10,7 +10,8 @@ because the original schema must stay unchanged):
   (emp_no, ...) and the dept_no index, so they never multiply rows.
 - A result page loads departments and titles for its employees in two batch
   queries (no per-row queries).
-- Aggregate statistics are cached in process memory; the data never changes.
+- Aggregate statistics and reference data are cached (Redis, then the MySQL
+  cache table; see apps.core.caching); the data never changes.
 """
 
 from __future__ import annotations
@@ -19,9 +20,10 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from django.conf import settings
-from django.core.cache import cache
 from django.db.models import Avg, Count, DateField, Exists, F, Func, IntegerField, Max, OuterRef, Q, Subquery, Value
 from django.db.models.functions import ExtractYear
+
+from apps.core import caching
 
 from .models import CURRENT_TO_DATE, Department, DepartmentAssignment, DepartmentManager, Employee, Salary, Title
 
@@ -53,13 +55,14 @@ MAX_SEARCH_TERMS = 4
 
 
 def _cached(key, compute, timeout=None):
-    """Return cached value for key, computing and storing it when missing."""
-    full_key = CACHE_PREFIX + key
-    value = cache.get(full_key)
-    if value is None:
-        value = compute()
-        cache.set(full_key, value, settings.HR_STATS_CACHE_SECONDS if timeout is None else timeout)
-    return value
+    """Return the cached value for key, computing and storing it when missing.
+
+    Redis first, then the MySQL cache table, then the database (apps.core.caching).
+    Only aggregate statistics and reference data use this: the same for every
+    user and never salaries or personal data.
+    """
+    return caching.get_or_compute(CACHE_PREFIX + key, compute,
+                                  settings.HR_STATS_CACHE_SECONDS if timeout is None else timeout)
 
 
 # ---------------------------------------------------------------------------
@@ -84,7 +87,7 @@ def snapshot_date() -> date | None:
 
 
 def list_departments() -> list[Department]:
-    return list(Department.objects.order_by("dept_no"))
+    return _cached("departments", lambda: list(Department.objects.order_by("dept_no")))
 
 
 def job_titles() -> list[str]:

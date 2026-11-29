@@ -63,3 +63,6 @@ for service in mysql keycloak caddy; do
   [ "$(health_of "$service")" = healthy ] || fail "$service is not healthy - start the stack: docker compose up -d"
   ok "$service is healthy"
 done
+# The Redis cache (Phase 8) is needed by the tests and the new app version.
+# It holds only re-computable data, so starting it here is always safe.
+ensure_redis

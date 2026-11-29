@@ -1,0 +1,16 @@
+2026-11-29 11:08 UTC  Redis cache measurement (Phase 8)
+Dashboard (/) as hr.demo, real Keycloak session, HTTPS through Caddy, measured from Windows (Python client).
+Scenario 4: a stopped container makes the first request per gunicorn worker wait for the failed DNS lookup of 'redis' (~3.3 s, measured separately); the circuit breaker then skips Redis (30 s, doubling up to 5 min).
+
+Cleared: 29 Redis keys; MySQL cache table emptied.
+1. empty cache (computed from MySQL, then stored)                 8,480 ms
+2. Redis hit (median of 10 requests)                              216 ms
+   Redis hits during those 10 requests                            +80 hits, +0 misses
+3. after a Redis restart (data lost): MySQL tier refills Redis    222 ms
+   next requests (Redis hits again)                               256 ms
+4. Redis STOPPED: first request (connection refused -> fallback)  3,576 ms
+   following requests (circuit open, MySQL cache tier)            306 ms
+   other pages during the outage                                  /employees/ 200, /employees/10001/ 200, /departments/d005/ 200, /requests/manage/ 200, /documents/ 200, /documents/manage/ 200
+   app log during the outage                                      3 'Redis unavailable' warning(s) in total (at most one per gunicorn worker)
+5. Redis started again: recovery logged                           2 worker(s) back on Redis
+   status                                                         Redis 8.10.3 at redis: reachable

@@ -88,7 +88,8 @@ class DirectoryPaginationTests(HRTestCase):
         self.assertEqual(self.client.get(LIST_URL, {"page": "abc"}).context["page_obj"].number, 1)
 
     @override_settings(
-        CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "pg-tests"}}
+        CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "pg-tests"},
+                "fallback": {"BACKEND": "django.core.cache.backends.dummy.DummyCache"}}
     )
     def test_cached_count_is_shared_by_all_sort_orders(self):
         from django.core.cache import cache

@@ -46,6 +46,7 @@ Why a modular monolith and not microservices:
 | `caddy-ca-export` (one-shot) | Copies only the **public** root certificate of the local CA to `./certs` (Windows trust, live checks) and to the `ca_certs` volume (app, Jenkins) | 4 ✅ / 6 ✅ |
 | Jenkins 2.580.3 LTS (`jenkins` service, profile `ci`) | CI/CD controller: web UI, Keycloak SSO, job `blueportal-pipeline`, build history and test reports. 0 executors, no Docker access | 6 ✅ |
 | Jenkins agent (`jenkins-agent` service, profile `ci`) | Runs every pipeline step (validation, tests, image build, deployment, health check) through the Docker socket | 6 ✅ |
+| Redis 8.10.3 (`redis` service) | Primary cache for non-sensitive, role-independent data (statistics, reference data, counts); in memory only, 128 MB LRU, ACL users per purpose | 8 ✅ |
 
 ## 3. Django applications (modules)
 
@@ -126,8 +127,9 @@ The original schema has only primary keys and a `dept_no` index, and it must not
 - The `employees` session sets `optimizer_switch='semijoin=off'`: a page of 25 rows is found by walking
   employees in primary-key order and stops after about 25 look-ups (measured 1,114 ms → 0.13 ms).
 - Each page loads its titles and departments in two batch queries, whatever its size (tested).
-- Statistics and result counts are cached in Django's **database cache** (shared by all workers,
-  survives restarts) and pre-computed at start-up by `warm_hr_cache`. The data is read-only, so the
+- Statistics, reference data and result counts are cached in **two tiers** (Phase 8, section 3.4):
+  **Redis** first, then Django's **database cache** in MySQL (shared by all workers, survives
+  restarts). Both are pre-computed at start-up by `warm_hr_cache`. The data is read-only, so the
   cache is always correct.
 - MySQL's InnoDB buffer pool is set to 512 MB so the 138 MB data set stays in memory.
 
@@ -135,6 +137,48 @@ Measured on the real data (warm cache): dashboard ~16 ms, directory page ~20–3
 department pages ~10–25 ms. A new filter combination costs 0.2–1.4 s once (its count), then ~20 ms.
 Sorting by last name needs a full sort of 240,000 rows (~0.75 s) because there is no name index.
 Details and the measurement command are in [database.md](database.md#7-query-performance).
+
+### 3.4 Redis cache (Phase 8)
+
+**Purpose.** Without a cache the HR dashboard needs about 6 s of SQL (2.3 s for the workforce
+totals alone; `check_hr_queries`) because the original schema may not get indexes. Before Phase 8
+the MySQL database cache solved this. Redis now serves the same entries from memory and takes the
+load off MySQL. The database cache was not duplicated: it became Redis' durable second tier.
+
+```
+ request ─► view: login + permission check ─► selector / paginator / ticket service
+                                                   │ get_or_compute(key, compute, ttl)
+                                                   ▼                       apps/core/caching.py
+        ┌─ L1 Redis "default" ──────── hit ───────────────────────────────────────► value
+        │   (circuit open? skip)       miss / error ─┐
+        │                                            ▼
+        │  L2 MySQL bp_cache "fallback" ─ hit ─► value (and refill L1)
+        │                                 miss ─► compute from MySQL ─► store in L2 and L1 ─► value
+        └─ Redis error ─► circuit open for 30 s (doubling to 5 min); one warning per worker
+```
+
+| Aspect | Design |
+|---|---|
+| Backend | Django's built-in `django.core.cache.backends.redis.RedisCache` (redis-py 8.2.0), alias `default`; `DatabaseCache` table `bp_cache`, alias `fallback` |
+| Keys | Django prefix `blueportal:1:` + `bp:hr:v1:<statistic>[:<department>]`, `bp:count:<SHA-256 of SQL + parameters>`, `bp:tickets:v1:status-counts`. No key contains a user, session or role |
+| TTL | statistics, reference data, counts 24 h (`HR_STATS_CACHE_SECONDS`); ticket counts 5 min (`TICKET_COUNTS_CACHE_SECONDS`) |
+| Invalidation | ticket counts: `caching.invalidate()` after the commit of every create, status or assignee change; everything: `manage.py cache --clear` / `--refresh` (namespace-only `SCAN` + `DEL` in Redis, plus the `bp_cache` table) |
+| Never cached | salaries, birth dates, gender of individuals, profiles, ticket/document contents, internal notes, audit entries, sessions, tokens |
+| Failure handling | every Redis call is wrapped; errors become a fallback to L2 / computation. Socket timeouts 0.5 s. A stopped container still costs ~3.3 s once per worker (failed DNS lookup), then the circuit breaker skips Redis |
+| Redis server | `redis:8.10.3-alpine`, user `redis`, `maxmemory 128mb`, `allkeys-lru`, RDB and AOF off, `/data` on tmpfs, container limit 192 MB, healthcheck `PING` as the app user |
+| ACL | `default` off; `blueportal`: keys `blueportal:*`, `+@read +@write +@keyspace +@connection +@transaction -@dangerous +info`; `blueportal_test`: same on `blueportal-test:*` (database 1). Written to a private file at start-up, so no password is on a command line |
+| CI/CD | Validation starts Redis if needed (`compose up -d --no-deps redis`) and waits for health; Deploy repeats that before replacing the app; Health check runs `manage.py cache --check` in the new container |
+
+Measured over HTTPS as `hr.demo`
+([evidence](evidence/redis-cache-measurement.txt)):
+
+| Scenario | Dashboard |
+|---|---|
+| empty cache | 8,480 ms |
+| Redis hit | 216 ms |
+| after a Redis restart (L2 refill) | 222 ms |
+| Redis stopped: first request per worker | 3,576 ms |
+| Redis stopped: later requests | 306 ms |
 
 ## 4. Security architecture
 
@@ -267,6 +311,7 @@ Phases 5–6 add ticket and document events to the same table; a later phase can
 | PyJWT / cryptography / requests | 2.15.1 / 50.0.2 / 2.34.2 | installed with mozilla-django-oidc |
 | Keycloak | 26.8.2 | optimized image, MySQL storage |
 | MySQL | 8.4.13 (LTS) | |
+| Redis | 8.10.3 (`redis:8.10.3-alpine`), client redis-py 8.2.0 | Django 5.2 built-in `RedisCache` backend |
 | Jenkins | 2.580.3 LTS, JDK 21 | official `jenkins/jenkins:2.580.3-lts-jdk21` |
 | Jenkins plugins | oic-auth 4.737, configuration-as-code 2151, matrix-auth 3.3, job-restrictions 242, job-dsl 3752, workflow-aggregator 608, git 5.11.0, junit 1458, pipeline-graph-view 1053 (+ 66 dependencies, all pinned) | resolved by `jenkins-plugin-cli` against 2.580.3; none affected by a published advisory (checked 2026-11-28) |
 | Jenkins agent | inbound-agent 3396 (JDK 21), Docker CLI 29.10.1, Compose 5.8.0, Buildx 0.39.1 | Docker engine 29.7.2 (Docker Desktop) |
@@ -331,6 +376,7 @@ same-origin `Origin`/`Referer`.
 | MySQL `mysql:3306` | no (optional `compose.db-port.yml` → `127.0.0.1` only) | app, Keycloak, tests over the private network |
 | Jenkins `jenkins:8080` | no (TCP agent port 50000 disabled) | private Docker network (Caddy; the agent over WebSocket) |
 | Docker socket | only mounted into `jenkins-agent` | pipeline steps of `blueportal-pipeline` |
+| Redis `redis:6379` | no; password-protected ACL users, default user off | the app (user `blueportal`) and the tests (user `blueportal_test`) over the private network |
 | HR document files (`document_data` volume) | no, and no URL maps to it | only the app container, through the authorized download view |
 
 **Security headers (Phase 7).** `apps.core.middleware.SecurityHeadersMiddleware` adds to every
@@ -507,7 +553,7 @@ enterprise capabilities.
 | Extension | Possible use in BluePortal | Design choices made now that keep it possible |
 |---|---|---|
 | **Apache Kafka** | Publish domain events (ticket created, document uploaded, employee viewed) to other systems such as notification or analytics services | Modules communicate through service functions, so an event publisher can be added in one place. Audit records are already structured events. |
-| **Redis** | Faster shared cache for statistics over 300k employees, store sessions, act as a task-queue broker (e.g. Celery for email notifications) | All caching already goes through Django's cache API (currently the built-in database cache), so switching to Redis is a settings change. HR queries are isolated in `hr.selectors`. |
+| **Redis** (cache: **implemented in Phase 8**, §3.4) | Still open: a task-queue broker (e.g. Celery for email notifications). Sessions deliberately stay in MySQL, so a Redis outage never signs anyone out | The cache uses Django's cache API behind `apps.core.caching`; a broker would be a separate Redis database and ACL user |
 | **Camunda (BPMN)** | Model multi-step HR processes (ticket escalation, onboarding, document approval) as workflows | Ticket status changes go through one service function with explicit allowed transitions (a simple state machine), which maps naturally to BPMN later. |
 | **Event-driven architecture** | Decouple modules (e.g. audit and notifications react to events) | Start with in-process events / the transactional outbox pattern, then move to a broker if needed. |
 | **Idempotency** | Prevent duplicate ticket submissions or document uploads on retry/double-click | Forms use POST-redirect-GET with CSRF tokens. Idempotency keys can be added to create endpoints. |

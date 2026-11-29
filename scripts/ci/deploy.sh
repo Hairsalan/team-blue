@@ -18,6 +18,9 @@ previous="$(docker image inspect --format '{{.Id}}' "$DEPLOYED" 2>/dev/null || e
 echo "$previous" > .deploy-previous-image
 ok "running image: $(echo "$previous" | cut -c1-19) (kept for rollback)"
 
+step "Redis cache (Phase 8)"
+ensure_redis
+
 step "Deploy $RELEASE (app service only)"
 docker tag "$RELEASE" "$DEPLOYED"
 compose up --detach --no-deps --no-build app

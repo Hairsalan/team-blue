@@ -200,9 +200,12 @@ Further measures:
   128 MB is smaller than the 138 MB data set, which caused disk reads.
 - **Redundant filters are skipped**: a current row in a department already proves the employee is current.
 - **Batch loading**: a result page loads its departments and titles in exactly two queries.
-- **Cached counts and statistics** in Django's database cache (`bp_cache` table), shared by all
-  gunicorn workers, pre-computed at start-up by `manage.py warm_hr_cache`, valid for 24 hours
-  (`HR_STATS_CACHE_SECONDS`). Ordering is excluded from count cache keys, so every sort order shares a count.
+- **Cached counts and statistics**, since Phase 8 in **Redis** first and in Django's database
+  cache (`bp_cache` table) as the durable second tier and outage fallback. Shared by all gunicorn
+  workers, pre-computed at start-up by `manage.py warm_hr_cache`, valid for 24 hours
+  (`HR_STATS_CACHE_SECONDS`). Ordering is excluded from count cache keys, so every sort order
+  shares a count. Only aggregates, reference data and counts are cached, never salaries or
+  personal data (architecture.md §3.4).
 
 Measure it yourself (read-only; bypasses the cache without clearing it):
 
