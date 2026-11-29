@@ -1,0 +1,6 @@
+2026-11-29 23:30 UTC
+$ docker compose run --rm tests   (summary lines)
+Found 267 test(s).
+System check identified no issues (0 silenced).
+Ran 267 tests in 18.891s
+OK

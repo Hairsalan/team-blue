@@ -125,6 +125,38 @@ class Browser:
 
 results = []
 
+# ---------------------------------------------------------------- MFA (Phase 9)
+# hr.demo and admin.demo need a second factor. In a terminal the scripts ask for
+# the current code from your authenticator app. With --temporary-demo-enrolment
+# (only for an account that has not enrolled yet) the script enrols it with a
+# secret kept in memory, and at exit deletes exactly the credentials it created,
+# so the account still has to set up its own authenticator at the next sign-in.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import atexit  # noqa: E402
+import types  # noqa: E402
+
+import mfa  # noqa: E402
+
+MFA = mfa.MfaSolver(temporary_demo_enrolment="--temporary-demo-enrolment" in sys.argv)
+
+
+def _remove_temporary_enrolments():
+    if not MFA.enrolled_now:
+        return
+    admin = mfa.KeycloakAdmin(types.SimpleNamespace(ENV=ENV, KEYCLOAK=KEYCLOAK, TLS=TLS))
+    for username, since in MFA.enrolled_now.items():
+        admin.delete_credentials(username, {"otp", "recovery-authn-codes"}, created_after_ms=since)
+    print(f"\n  INFO  temporary MFA enrolment removed again for {', '.join(sorted(MFA.enrolled_now))} "
+          "(they set up their own authenticator at the next sign-in)")
+    MFA.forget()
+
+
+atexit.register(_remove_temporary_enrolments)
+
+
+def mfa_steps(username):
+    return {kind for user, kind in MFA.events if user == username}
+
 
 def check(label, condition, detail=""):
     results.append(bool(condition))
@@ -218,6 +250,8 @@ def sign_in(username, password, next_path="/employees/"):
     check("Keycloak login form posts over https", login_form["action"].startswith(KEYCLOAK + "/"))
     fields = dict(login_form["inputs"], username=username, password=password)
     status, url, html = browser.request(login_form["action"], fields, referer=url)
+    # Phase 9: authenticator code (or a temporary enrolment) for accounts that need MFA.
+    status, url, html = MFA.complete(browser, username, status, url, html, allow_enrolment=MFA.temporary)
     return browser, (status, url, html)
 
 
@@ -278,6 +312,8 @@ def main():
     print("\n[employee.demo - Georgi Facello #10001, role: employee]")
     browser, (status, url, html) = sign_in("employee.demo", accounts["employee.demo"])
     check("signed in and returned to the requested page", status == 200 and url == APP + "/employees/", url)
+    check("employee: password only, no second factor asked (Phase 9)", not mfa_steps("employee.demo"),
+          mfa_steps("employee.demo"))
     check("top bar shows the signed-in employee and role", "Georgi Facello" in html and ">Employee<" in html)
     cookie_checks(browser, "employee.demo")
     status, url, html = browser.get("/")
@@ -292,6 +328,8 @@ def main():
     print("\n[hr.demo - Karsten Sigstam #110228, roles: employee + hr]")
     browser, (status, url, html) = sign_in("hr.demo", accounts["hr.demo"], next_path="/")
     check("signed in to the HR dashboard", status == 200 and "Current workforce" in html, url)
+    check("HR: a second factor was required after the password (Phase 9)",
+          bool(mfa_steps("hr.demo") & {"configure-totp", "otp"}), mfa_steps("hr.demo"))
     status, url, html = browser.get("/employees/10001/")
     check("sees ANOTHER employee's salary history (Georgi: 88,958)", has_salary(html) and "88,958" in html)
     check("sees date of birth and gender", "Personal details" in html and "Male" in html)
@@ -301,6 +339,8 @@ def main():
     print("\n[admin.demo - Lucien Rosenbaum #10046, role: admin]")
     browser, (status, url, html) = sign_in("admin.demo", accounts["admin.demo"], next_path="/administration/")
     check("signed in to administration", status == 200 and "Role permissions" in html, url)
+    check("administrator: a second factor was required after the password (Phase 9)",
+          bool(mfa_steps("admin.demo") & {"configure-totp", "otp"}), mfa_steps("admin.demo"))
     status, url, html = browser.get("/administration/audit/")
     check("audit log shows the other demo sign-ins",
           "employee.demo" in html and "hr.demo" in html and "employee_sensitive.view" in html)

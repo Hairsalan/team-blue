@@ -127,7 +127,9 @@ def keycloak_sign_in(username, password):
     if form is None:
         return browser, (status, url, html)
     fields = dict(form["inputs"], username=username, password=password)
-    return browser, browser.request(form["action"], fields, referer=url)
+    status, url, html = browser.request(form["action"], fields, referer=url)
+    # Phase 9: second factor for accounts that need MFA (see verify-sso.py).
+    return browser, sso.MFA.complete(browser, username, status, url, html, allow_enrolment=sso.MFA.temporary)
 
 
 def oidc_checks(trigger_build):

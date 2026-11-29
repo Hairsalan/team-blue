@@ -1,0 +1,7 @@
+2026-11-29 23:35 UTC
+Redis connectivity and fallback (employee.demo session over HTTPS; Redis stopped and started)
+cache --check before: True
+Redis STOPPED, pages: {'/employees/': 200, '/employees/?department=d005': 200, '/departments/': 200, '/departments/d005/': 200, '/requests/': 200, '/documents/': 200}
+cache --check while stopped (must fail): True
+cache --check after restart: True
+Redis 8.10.3 at redis: reachable
