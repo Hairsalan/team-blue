@@ -91,4 +91,30 @@ else
   log "BLUEPORTAL_TEST_DB_PASSWORD not set: skipping the automated-test user."
 fi
 
+# -------------------------------------------------------------------------
+# Keycloak identity provider database (Phase 3+). Keycloak gets its own
+# schema and user, with NO access to "employees" or "blueportal".
+# -------------------------------------------------------------------------
+KC_DB="keycloak"
+KC_USER="${KEYCLOAK_DB_USER:-keycloak}"
+if [ -n "${KEYCLOAK_DB_PASSWORD:-}" ]; then
+  require_safe_password   KEYCLOAK_DB_PASSWORD "$KEYCLOAK_DB_PASSWORD"
+  require_safe_identifier KEYCLOAK_DB_USER     "$KC_USER"
+  for other in "$APP_USER" "$TEST_USER" root; do
+    [ "$KC_USER" != "$other" ] || fail "KEYCLOAK_DB_USER must differ from the application, test and root users."
+  done
+
+  log "Configuring Keycloak database '${KC_DB}' and user '${KC_USER}'..."
+  mysql_root <<SQL
+CREATE DATABASE IF NOT EXISTS \`${KC_DB}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+CREATE USER IF NOT EXISTS '${KC_USER}'@'%' IDENTIFIED BY '${KEYCLOAK_DB_PASSWORD}';
+ALTER USER '${KC_USER}'@'%' IDENTIFIED BY '${KEYCLOAK_DB_PASSWORD}';
+GRANT ALL PRIVILEGES ON \`${KC_DB}\`.* TO '${KC_USER}'@'%';
+SQL
+  log "Grants now in effect for '${KC_USER}'@'%':"
+  mysql_root -N -B -e "SHOW GRANTS FOR '${KC_USER}'@'%'" | sed 's/^/    /'
+else
+  log "KEYCLOAK_DB_PASSWORD not set: skipping the Keycloak database."
+fi
+
 log "Application database setup complete."

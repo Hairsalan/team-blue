@@ -1,0 +1,14 @@
+{% extends "accounts/auth_base.html" %}
+{% load bp_tags %}
+{% block title %}Sign in{% endblock %}
+{% block content %}
+<h1 class="auth-card__title">Sign in</h1>
+{% if session_ended %}
+<div class="flash flash--warning">Your session has ended. Please sign in again to continue.</div>
+{% endif %}
+<p class="auth-card__text">BluePortal uses your organisation's single sign-on. You will be taken to the
+  secure sign-in page and returned here afterwards.</p>
+<a class="btn btn--primary btn--block" href="{{ sign_in_url }}">{% icon 'shield' 16 %}Sign in with BluePortal SSO</a>
+<p class="auth-card__hint">Demonstration accounts: <code>employee.demo</code>, <code>hr.demo</code>,
+  <code>admin.demo</code>. Their passwords are in your <code>.env</code> file (see README).</p>
+{% endblock %}

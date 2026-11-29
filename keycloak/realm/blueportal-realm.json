@@ -1,0 +1,207 @@
+{
+  "realm": "blueportal",
+  "displayName": "BluePortal",
+  "displayNameHtml": "<strong>BluePortal</strong> HR Portal",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "rememberMe": false,
+  "editUsernameAllowed": false,
+  "loginWithEmailAllowed": false,
+  "duplicateEmailsAllowed": false,
+  "verifyEmail": false,
+  "bruteForceProtected": true,
+  "permanentLockout": false,
+  "failureFactor": 5,
+  "waitIncrementSeconds": 60,
+  "maxFailureWaitSeconds": 900,
+  "minimumQuickLoginWaitSeconds": 60,
+  "quickLoginCheckMilliSeconds": 1000,
+  "maxDeltaTimeSeconds": 43200,
+  "passwordPolicy": "length(12) and notUsername",
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "eventsEnabled": true,
+  "eventsExpiration": 604800,
+  "enabledEventTypes": [
+    "LOGIN",
+    "LOGIN_ERROR",
+    "LOGOUT",
+    "LOGOUT_ERROR",
+    "CODE_TO_TOKEN",
+    "CODE_TO_TOKEN_ERROR"
+  ],
+  "adminEventsEnabled": true,
+  "adminEventsDetailsEnabled": false,
+  "roles": {
+    "realm": [
+      {
+        "name": "employee",
+        "description": "BluePortal employee: directory, own profile and own salary history."
+      },
+      {
+        "name": "hr",
+        "description": "BluePortal HR staff: all employee records including salary history."
+      },
+      {
+        "name": "admin",
+        "description": "BluePortal administrator: user access and audit log. No salary access unless also HR."
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "blueportal-web",
+      "name": "BluePortal web application",
+      "description": "Django application (OpenID Connect, authorization code flow with PKCE).",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${BLUEPORTAL_OIDC_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": false,
+      "consentRequired": false,
+      "rootUrl": "http://localhost:${BLUEPORTAL_APP_PUBLIC_PORT}",
+      "baseUrl": "/",
+      "redirectUris": [
+        "http://localhost:${BLUEPORTAL_APP_PUBLIC_PORT}/oidc/callback/",
+        "http://127.0.0.1:${BLUEPORTAL_APP_PUBLIC_PORT}/oidc/callback/"
+      ],
+      "webOrigins": [
+        "http://localhost:${BLUEPORTAL_APP_PUBLIC_PORT}",
+        "http://127.0.0.1:${BLUEPORTAL_APP_PUBLIC_PORT}"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:${BLUEPORTAL_APP_PUBLIC_PORT}/accounts/logged-out/##http://127.0.0.1:${BLUEPORTAL_APP_PUBLIC_PORT}/accounts/logged-out/"
+      },
+      "fullScopeAllowed": true,
+      "protocolMappers": [
+        {
+          "name": "BluePortal roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "multivalued": "true",
+            "claim.name": "bp_roles",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "Employee number",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "employee_number",
+            "claim.name": "employee_number",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "employee.demo",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Georgi",
+      "lastName": "Facello",
+      "email": "employee.demo@blueportal.test",
+      "attributes": {
+        "employee_number": [
+          "10001"
+        ]
+      },
+      "realmRoles": [
+        "employee"
+      ],
+      "requiredActions": [],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${BLUEPORTAL_DEMO_EMPLOYEE_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "hr.demo",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Karsten",
+      "lastName": "Sigstam",
+      "email": "hr.demo@blueportal.test",
+      "attributes": {
+        "employee_number": [
+          "110228"
+        ]
+      },
+      "realmRoles": [
+        "employee",
+        "hr"
+      ],
+      "requiredActions": [],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${BLUEPORTAL_DEMO_HR_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "admin.demo",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Lucien",
+      "lastName": "Rosenbaum",
+      "email": "admin.demo@blueportal.test",
+      "attributes": {
+        "employee_number": [
+          "10046"
+        ]
+      },
+      "realmRoles": [
+        "admin"
+      ],
+      "requiredActions": [],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${BLUEPORTAL_DEMO_ADMIN_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    }
+  ],
+  "components": {
+    "org.keycloak.userprofile.UserProfileProvider": [
+      {
+        "providerId": "declarative-user-profile",
+        "subComponents": {},
+        "config": {
+          "kc.user.profile.config": [
+            "{\"attributes\": [{\"name\": \"username\", \"displayName\": \"Username\", \"validations\": {\"length\": {\"min\": 3, \"max\": 255}, \"username-prohibited-characters\": {}, \"up-username-not-idn-homograph\": {}}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\"]}, \"multivalued\": false, \"required\": {\"roles\": [\"admin\", \"user\"]}}, {\"name\": \"email\", \"displayName\": \"Email\", \"validations\": {\"email\": {}, \"length\": {\"max\": 255}}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\"]}, \"multivalued\": false, \"required\": {\"roles\": [\"admin\", \"user\"]}}, {\"name\": \"firstName\", \"displayName\": \"First name\", \"validations\": {\"length\": {\"max\": 255}, \"person-name-prohibited-characters\": {}}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\"]}, \"multivalued\": false, \"required\": {\"roles\": [\"admin\", \"user\"]}}, {\"name\": \"lastName\", \"displayName\": \"Last name\", \"validations\": {\"length\": {\"max\": 255}, \"person-name-prohibited-characters\": {}}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\"]}, \"multivalued\": false, \"required\": {\"roles\": [\"admin\", \"user\"]}}, {\"name\": \"employee_number\", \"displayName\": \"Employee number\", \"validations\": {\"pattern\": {\"pattern\": \"^[1-9][0-9]{4,8}$\", \"error-message\": \"Employee number must be 5 to 9 digits.\"}}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\"]}, \"multivalued\": false}], \"groups\": []}"
+          ]
+        }
+      }
+    ]
+  }
+}

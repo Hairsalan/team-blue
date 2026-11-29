@@ -1,0 +1,27 @@
+{% load static bp_tags %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{% block title %}Sign in{% endblock %} · BluePortal HR</title>
+  <link rel="icon" href="{% static 'core/img/favicon.svg' %}" type="image/svg+xml">
+  <link rel="stylesheet" href="{% static 'core/css/blueportal.css' %}">
+  <script src="{% static 'core/js/theme.js' %}"></script>
+</head>
+<body class="auth-page">
+<main class="auth-card card" id="main">
+  <div class="auth-card__brand">
+    <span class="brand__mark" aria-hidden="true">B</span>
+    <div><p class="auth-card__name">BluePortal</p><p class="auth-card__tag">HR Management Portal</p></div>
+  </div>
+  {% if messages %}
+  <div class="flash-stack" role="status">
+    {% for message in messages %}<div class="flash flash--{{ message.level_tag }}">{{ message }}</div>{% endfor %}
+  </div>
+  {% endif %}
+  {% block content %}{% endblock %}
+</main>
+<p class="auth-footnote">Single sign-on by Keycloak (OpenID Connect) · local demonstration accounts</p>
+</body>
+</html>

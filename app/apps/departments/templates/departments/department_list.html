@@ -5,7 +5,7 @@
 {% block header %}
 <div class="page-header">
   <div>
-    <nav class="breadcrumbs" aria-label="Breadcrumb"><ol><li><a href="{% url 'dashboard:index' %}">Dashboard</a></li><li aria-current="page">Departments</li></ol></nav>
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><ol><li><a href="{% url 'dashboard:index' %}">Home</a></li><li aria-current="page">Departments</li></ol></nav>
     <h1 class="page-title">Departments</h1>
     <p class="page-subtitle">{{ totals.department_count }} departments · {{ totals.current_employees|intcomma }} current employees</p>
   </div>

@@ -1,0 +1,80 @@
+{% extends "core/base.html" %}
+{% load bp_tags %}
+{% block title %}Administration{% endblock %}
+
+{% block header %}
+<div class="page-header">
+  <div>
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><ol><li><a href="{% url 'dashboard:index' %}">Home</a></li><li aria-current="page">Administration</li></ol></nav>
+    <h1 class="page-title">Administration</h1>
+    <p class="page-subtitle">User access, roles and the audit log</p>
+  </div>
+  <div class="page-actions">
+    <a class="btn btn--secondary" href="{% url 'administration:users' %}">{% icon 'users' 16 %}User access</a>
+    {% if perms.audit.view_auditevent %}<a class="btn btn--primary" href="{% url 'administration:audit_log' %}">{% icon 'list' 16 %}Audit log</a>{% endif %}
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<section class="kpi-grid" aria-label="Accounts">
+  <article class="card kpi"><p class="kpi__label">BluePortal accounts</p><p class="kpi__value">{{ user_count }}</p><p class="kpi__meta">signed in at least once</p></article>
+  <article class="card kpi"><p class="kpi__label">Access enabled</p><p class="kpi__value">{{ active_count }}</p><p class="kpi__meta">of {{ user_count }} accounts</p></article>
+  {% for item in role_counts %}{% if forloop.counter <= 2 %}
+  <article class="card kpi"><p class="kpi__label">{{ item.label }} role</p><p class="kpi__value">{{ item.count }}</p><p class="kpi__meta">accounts at last sign-in</p></article>
+  {% endif %}{% endfor %}
+</section>
+
+<div class="grid grid--3-2 grid--top">
+  <section class="card" aria-labelledby="matrix-title">
+    <div class="card__header"><div><h2 class="card__title" id="matrix-title">Role permissions</h2>
+      <p class="card__subtitle">Live from the database. Enforced on the server for every request.</p></div></div>
+    <div class="card__body--flush">
+      <div class="table-wrap">
+        <table class="table table--compact">
+          <thead><tr><th scope="col">Capability</th>{% for label in role_labels %}<th scope="col" class="center">{{ label }}</th>{% endfor %}</tr></thead>
+          <tbody>
+            {% for row in matrix %}
+            <tr>
+              <td>{{ row.label }}</td>
+              {% for cell in row.roles %}<td class="center">{% if cell.granted %}<span class="yes" aria-label="Granted">✓</span>{% else %}<span class="no" aria-label="Not granted">—</span>{% endif %}</td>{% endfor %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card__footer muted">Roles are additive: an administrator who is also given the HR role in Keycloak gains HR capabilities.</div>
+  </section>
+
+  <div class="stack">
+    <section class="card restricted" aria-labelledby="roles-title">
+      <span class="restricted__icon" aria-hidden="true">{% icon 'shield' 18 %}</span>
+      <div>
+        <h2 class="restricted__title" id="roles-title">Assigning roles</h2>
+        <p>Roles and employee numbers are managed centrally in Keycloak by the identity administrator, not
+          in BluePortal, so no BluePortal user can grant themselves extra access. Changes apply at the user's next
+          sign-in or within 5 minutes.</p>
+        <p><a href="{{ keycloak_admin_url }}" rel="noopener">Open the Keycloak admin console {% icon 'arrow-right' 12 %}</a></p>
+      </div>
+    </section>
+
+    {% if perms.audit.view_auditevent %}
+    <section class="card" aria-labelledby="recent-title">
+      <div class="card__header"><h2 class="card__title" id="recent-title">Recent audit events</h2></div>
+      <div class="card__body--flush">
+        <ul class="list">
+          {% for event in recent_events %}
+          <li><div><span class="person__name">{{ event.get_category_display }} · {{ event.action }}</span>
+            <div class="person__meta">{{ event.actor_username|default:"anonymous" }}{% if event.target_emp_no %} → #{{ event.target_emp_no }}{% endif %}</div></div>
+            <span class="list__aside"><span class="badge badge--{% if event.outcome == 'success' %}good{% else %}warn{% endif %}">{{ event.get_outcome_display }}</span></span></li>
+          {% empty %}<li class="muted">No events yet.</li>
+          {% endfor %}
+        </ul>
+      </div>
+      <div class="card__footer"><a href="{% url 'administration:audit_log' %}">Full audit log {% icon 'arrow-right' 14 %}</a></div>
+    </section>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

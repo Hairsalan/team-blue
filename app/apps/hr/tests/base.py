@@ -12,6 +12,7 @@ former employees, current and former managers, and a department with no manager.
                      10007 Tzvetan (mgr), 10010 Duangkaew   10006 Anneke
 """
 
+import time
 from datetime import date
 
 from django.db import connections
@@ -103,14 +104,39 @@ def build_hr_fixture():
     manage(duangkaew, development, D(1989, 8, 24), D(1991, 10, 1))
 
 
+def sign_in(client, user):
+    """Log a test client in as `user`, as if Keycloak had just authenticated them.
+
+    The session also gets a fresh ID-token expiry, exactly as the real OIDC
+    callback sets it, so the SessionRefresh middleware does not redirect.
+    """
+    client.force_login(user)
+    session = client.session
+    session["oidc_id_token_expiration"] = time.time() + 3600
+    session.save()
+
+
 class HRTestCase(TestCase):
-    """TestCase with both databases enabled and the HR fixture loaded once."""
+    """TestCase with both databases enabled and the HR fixture loaded once.
+
+    Since Phase 3 every page requires sign-in. The default test client is
+    signed in as an ADMINISTRATOR: allowed to see the dashboard, directory,
+    profiles and departments, but no salary or personal data - exactly what
+    the Phase 2 tests expect a viewer to see.
+    """
 
     databases = {"default", "employees"}
 
     @classmethod
     def setUpTestData(cls):
+        from apps.accounts.services import create_portal_user
+
         build_hr_fixture()
+        cls.viewer = create_portal_user("viewer.admin", ["admin"], first_name="Ada", last_name="Viewer")
+
+    def setUp(self):
+        super().setUp()
+        sign_in(self.client, self.viewer)
 
     def assertNoSalaryData(self, response):
         content = response.content.decode()
@@ -120,10 +146,20 @@ class HRTestCase(TestCase):
 
 
 class QueryCounter:
-    """Count queries on BOTH database connections."""
+    """Count queries sent to the HR (employees) database.
+
+    These counts guard against "one query per row" problems in HR data access.
+    Since Phase 3 every request also makes a fixed number of session and
+    permission queries on the application database; pass
+    aliases=("default", "employees") to count those too
+    (see apps.accounts.tests.test_authorization for that bound).
+    """
+
+    def __init__(self, aliases=("employees",)):
+        self.aliases = aliases
 
     def __enter__(self):
-        self._contexts = [CaptureQueriesContext(connections[alias]) for alias in ("default", "employees")]
+        self._contexts = [CaptureQueriesContext(connections[alias]) for alias in self.aliases]
         for context in self._contexts:
             context.__enter__()
         return self

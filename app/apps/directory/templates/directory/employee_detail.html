@@ -5,7 +5,7 @@
 {% block header %}
 <div class="page-header">
   <div>
-    <nav class="breadcrumbs" aria-label="Breadcrumb"><ol><li><a href="{% url 'dashboard:index' %}">Dashboard</a></li><li><a href="{% url 'directory:list' %}">Employee directory</a></li><li aria-current="page">{{ employee.full_name }}</li></ol></nav>
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><ol><li><a href="{% url 'dashboard:index' %}">Home</a></li><li><a href="{% url 'directory:list' %}">Employee directory</a></li><li aria-current="page">{{ employee.full_name }}</li></ol></nav>
     <h1 class="visually-hidden">{{ employee.full_name }}</h1>
   </div>
 </div>
@@ -114,18 +114,77 @@
       </div>
     </section>
 
+    {% if show_personal %}
+    <section class="card" aria-labelledby="personal-title" data-sensitive="personal-details">
+      <div class="card__header">
+        <div><h2 class="card__title" id="personal-title">Personal details</h2>
+          <p class="card__subtitle">{% icon 'lock' 12 %} Confidential · access recorded</p></div>
+      </div>
+      <div class="card__body">
+        <dl class="details">
+          <div><dt>Date of birth</dt><dd>{{ employee.birth_date|date:"d F Y" }}</dd></div>
+          <div><dt>Gender</dt><dd>{{ employee.get_gender_display }}</dd></div>
+        </dl>
+      </div>
+    </section>
+    {% endif %}
+
+    {% if not show_salary or not show_personal %}
     <section class="card restricted" aria-labelledby="restricted-title" data-restricted="sensitive-data">
       <span class="restricted__icon" aria-hidden="true">{% icon 'lock' 18 %}</span>
       <div>
         <h2 class="restricted__title" id="restricted-title">Restricted information</h2>
-        <p>Sensitive personal and pay data is hidden until sign-in and role-based access control are enabled (Phase 3). It will then be visible to HR staff only, and every view will be audited.</p>
+        <p>Confidential personal and pay data is visible only to HR staff and to the employee themself.
+          Every view of it is recorded in the audit log.</p>
         <ul>
-          <li>Salary history</li>
-          <li>Date of birth</li>
-          <li>Gender</li>
+          {% if not show_salary %}<li>Salary history</li>{% endif %}
+          {% if not show_personal %}<li>Date of birth</li><li>Gender</li>{% endif %}
         </ul>
       </div>
     </section>
+    {% endif %}
   </div>
 </div>
+
+{% if show_salary %}
+<section class="card section-top" aria-labelledby="salary-title" data-sensitive="salary-history">
+  <div class="card__header">
+    <div>
+      <h2 class="card__title" id="salary-title">Salary history</h2>
+      <p class="card__subtitle">{% icon 'lock' 12 %} Confidential ·
+        {% if access_basis == "own_record" %}shown because this is your own record{% else %}shown because you have the HR role{% endif %}
+        · this access has been recorded</p>
+    </div>
+  </div>
+  {% if salary %}
+  <div class="card__body">
+    <div class="salary-summary">
+      <div><p class="fact__label">{% if salary.latest_is_current %}Current salary{% else %}Final salary{% endif %}</p><p class="fact__value">{{ salary.latest|intcomma }}</p></div>
+      <div><p class="fact__label">Starting salary</p><p class="fact__value">{{ salary.first|intcomma }}</p></div>
+      <div><p class="fact__label">Total change</p><p class="fact__value">{% if salary.growth is not None %}{% if salary.growth >= 0 %}+{% endif %}{{ salary.growth|floatformat:1 }}%{% else %}—{% endif %}</p></div>
+      <div><p class="fact__label">Salary changes</p><p class="fact__value">{{ salary.changes }}</p></div>
+    </div>
+  </div>
+  <div class="card__body--flush">
+    <div class="table-wrap">
+      <table class="table table--compact">
+        <thead><tr><th scope="col">From</th><th scope="col">To</th><th scope="col" class="num">Annual salary</th><th scope="col" class="num">Change</th></tr></thead>
+        <tbody>
+          {% for row in salary.rows %}
+          <tr>
+            <td class="nowrap">{{ row.from_date|date:"d M Y" }}</td>
+            <td class="nowrap">{{ row.to_date|end_date }}{% if row.is_current %} <span class="badge badge--good">Current</span>{% endif %}</td>
+            <td class="num">{{ row.salary|intcomma }}</td>
+            <td class="num muted">{% if row.change is not None %}{% if row.change >= 0 %}+{% endif %}{{ row.change|floatformat:1 }}%{% else %}—{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% else %}
+  <div class="card__body"><p class="muted">No salary records.</p></div>
+  {% endif %}
+</section>
+{% endif %}
 {% endblock %}

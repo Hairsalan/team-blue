@@ -5,7 +5,7 @@
 {% block header %}
 <div class="page-header">
   <div>
-    <nav class="breadcrumbs" aria-label="Breadcrumb"><ol><li><a href="{% url 'dashboard:index' %}">Dashboard</a></li><li><a href="{% url 'departments:list' %}">Departments</a></li><li aria-current="page">{{ department.dept_name }}</li></ol></nav>
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><ol><li><a href="{% url 'dashboard:index' %}">Home</a></li><li><a href="{% url 'departments:list' %}">Departments</a></li><li aria-current="page">{{ department.dept_name }}</li></ol></nav>
     <h1 class="page-title">{{ department.dept_name }}</h1>
     <p class="page-subtitle">Department {{ department.dept_no }}</p>
   </div>

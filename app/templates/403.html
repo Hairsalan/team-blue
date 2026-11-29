@@ -1,0 +1,11 @@
+{% extends "core/base.html" %}
+{% block title %}Access denied{% endblock %}
+{% block content %}
+<div class="error-page">
+  <div class="error-page__code">403</div>
+  <h1>You don't have access to this page</h1>
+  <p>Your BluePortal role does not include this information. If you need access, ask an administrator to
+    review your role in the identity system.</p>
+  <a class="btn btn--primary" href="{% url 'dashboard:index' %}">Go to my home page</a>
+</div>
+{% endblock %}

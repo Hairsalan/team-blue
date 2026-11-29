@@ -10,6 +10,7 @@ BluePortal uses one **MySQL 8.4 LTS** server (Docker service `mysql`) holding th
 | `blueportal` | BluePortal's own tables, created by Django migrations (auth, sessions, cache table `bp_cache`; later tickets, documents, audit log) | Application: full schema privileges, no global privileges. Tests: **none** |
 | `test_blueportal` | Throw-away copy of `blueportal`, created and dropped by the test runner | Test user only |
 | `test_blueportal_employees` | Throw-away database holding a 10-employee fixture in the `employees` schema, created and dropped by the test runner | Test user only |
+| `keycloak` | Keycloak's own tables (realm, users, credentials, sessions), created by Keycloak itself (Phase 3) | Keycloak user only. Application and tests: **none** |
 
 Why separate databases?
 
@@ -51,9 +52,14 @@ individuals; the dashboard shows only an aggregate gender split.
 | `root` | Setup/import/verify scripts only. Never given to the app or test containers. | Full |
 | `blueportal_app@%` | Django application (`app` service) | `blueportal.*`: SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES, CREATE TEMPORARY TABLES, LOCK TABLES, CREATE VIEW, SHOW VIEW. `employees.*`: **SELECT, SHOW VIEW only**. No global privileges. |
 | `blueportal_test@%` | Automated tests (`tests` service) | Same table-level privileges, but **only** on `test_blueportal.*` and `test_blueportal_employees.*`. **No access to `employees` or `blueportal`.** |
+| `keycloak@%` | Keycloak (`keycloak` service), over TLS | All privileges on `keycloak.*` only (it manages its own schema). **No access to `employees` or `blueportal`.** |
 
 Passwords come from `.env` (`MYSQL_ROOT_PASSWORD`, `BLUEPORTAL_DB_PASSWORD`,
-`BLUEPORTAL_TEST_DB_PASSWORD`). They must be letters and digits only, at least 16 characters.
+`BLUEPORTAL_TEST_DB_PASSWORD`, `KEYCLOAK_DB_PASSWORD`). They must be letters and digits only, at least 16 characters.
+
+Phase 3 adds tables to `blueportal` only: `accounts_userprofile` (Keycloak subject, employee number,
+roles at last sign-in) and `audit_auditevent` (append-only audit log), plus Django's auth/session
+tables now in active use. The `employees` database is unchanged.
 `scripts/new-env.ps1` generates 32-character ones.
 
 > Phase 2 change: in Phase 1 the application user also had a grant on `test_blueportal`. Tests now
@@ -71,6 +77,8 @@ container, and run there with `docker compose exec mysql bash /opt/blueportal/db
 | `verify-employees.sh` | (1) exact row counts of the six tables, (2) the official `test_employees_sha2.sql` checksum test, (3) confirms exactly 6 tables + 2 views exist. Exit code 1 on any failure. | Yes (read-only, apart from the official test's temporary helper tables, which it removes itself) |
 | `verify-app-database.sh` | Logs in as `blueportal_app` and *tries* reads and writes: reads of `employees` must succeed; INSERT/UPDATE/DELETE/CREATE/DROP on `employees` must be denied (all probes are no-ops); full table lifecycle in `blueportal` must succeed; `mysql.user` must be denied. | Yes |
 | `verify-test-database-user.sh` | Logs in as `blueportal_test`: reading/deleting in `employees`, listing `blueportal` and reading `mysql.user` must all be denied; creating and dropping a table in `test_blueportal` must succeed. | Yes |
+| `verify-keycloak-database-user.sh` | Logs in as `keycloak`: reading `employees.salaries`, deleting in `employees`, listing `blueportal` and reading `mysql.user` must be denied; reading its own schema must succeed. | Yes |
+| `fast-ddl.sh on\|off\|status` | Temporarily relaxes two runtime flush settings so Keycloak's first start (hundreds of `ALTER TABLE`s) takes minutes instead of 20+ minutes on Docker Desktop for Windows; `off` (or any MySQL restart) restores the safe defaults. Nothing is written to configuration. | Yes |
 
 Safety measures:
 

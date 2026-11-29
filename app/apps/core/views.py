@@ -1,9 +1,11 @@
+from django.contrib.auth.decorators import login_not_required
 from django.db import connections
 from django.http import JsonResponse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
 
+@login_not_required  # used by Docker/Caddy/Jenkins; reveals no data
 @require_GET
 @never_cache
 def healthz(request):

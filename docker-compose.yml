@@ -2,13 +2,14 @@
 # BluePortal - Docker Compose (local development)
 # =============================================================
 # Services:
-#   mysql  - MySQL 8.4 LTS (Phase 1)
-#   app    - BluePortal Django 5.2 application (Phase 2)
-#   tests  - automated test suite, run on demand (Phase 2)
-# Later phases add keycloak, caddy (HTTPS) and jenkins to this file.
+#   mysql     - MySQL 8.4 LTS (Phase 1)
+#   keycloak  - Keycloak identity provider, OpenID Connect SSO (Phase 3)
+#   app       - BluePortal Django 5.2 application (Phase 2)
+#   tests     - automated test suite, run on demand (Phase 2)
+# Later phases add caddy (HTTPS) and jenkins to this file.
 #
 # Usage (from the project folder, in PowerShell):
-#   docker compose up -d --build     # build and start mysql + app
+#   docker compose up -d --build     # build and start mysql + keycloak + app
 #   docker compose ps                # status (wait for "healthy")
 #   docker compose run --rm tests    # run the automated tests
 #   docker compose stop              # stop, keeps data
@@ -33,6 +34,9 @@ services:
       # Optional: dedicated user for the automated tests (see setup-app-database.sh).
       BLUEPORTAL_TEST_DB_USER: ${BLUEPORTAL_TEST_DB_USER:-blueportal_test}
       BLUEPORTAL_TEST_DB_PASSWORD: ${BLUEPORTAL_TEST_DB_PASSWORD:-}
+      # Optional: Keycloak's own database user (see setup-app-database.sh).
+      KEYCLOAK_DB_USER: ${KEYCLOAK_DB_USER:-keycloak}
+      KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-}
     ports:
       # Bound to 127.0.0.1 only: reachable from this computer, not from the network.
       - "127.0.0.1:${MYSQL_HOST_PORT:-3306}:3306"
@@ -54,12 +58,55 @@ services:
       retries: 12
       start_period: 60s
 
+  keycloak:
+    build: ./keycloak
+    image: blueportal-keycloak:26.8.2
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      # Keycloak's own database (schema "keycloak", isolated user; TLS to MySQL).
+      KC_DB_URL: "jdbc:mysql://mysql:3306/keycloak?sslMode=REQUIRED&characterEncoding=UTF-8"
+      KC_DB_USERNAME: ${KEYCLOAK_DB_USER:-keycloak}
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?Set KEYCLOAK_DB_PASSWORD in .env (run scripts/new-env.ps1)}
+      # Browsers reach Keycloak at localhost; Django reaches it at keycloak:8080.
+      # One fixed public hostname keeps the token issuer identical for both.
+      KC_HOSTNAME: http://localhost:${KEYCLOAK_HOST_PORT:-8080}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HTTP_ENABLED: "true"                 # HTTPS arrives with Caddy in Phase 4
+      # First-start administrator of Keycloak itself (master realm).
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-kcadmin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Set KEYCLOAK_ADMIN_PASSWORD in .env}
+      # Values substituted into the realm file on first import (never committed).
+      BLUEPORTAL_OIDC_CLIENT_SECRET: ${BLUEPORTAL_OIDC_CLIENT_SECRET:?Set BLUEPORTAL_OIDC_CLIENT_SECRET in .env}
+      BLUEPORTAL_APP_PUBLIC_PORT: ${APP_HOST_PORT:-8000}
+      BLUEPORTAL_DEMO_EMPLOYEE_PASSWORD: ${BLUEPORTAL_DEMO_EMPLOYEE_PASSWORD:?Set BLUEPORTAL_DEMO_EMPLOYEE_PASSWORD in .env}
+      BLUEPORTAL_DEMO_HR_PASSWORD: ${BLUEPORTAL_DEMO_HR_PASSWORD:?Set BLUEPORTAL_DEMO_HR_PASSWORD in .env}
+      BLUEPORTAL_DEMO_ADMIN_PASSWORD: ${BLUEPORTAL_DEMO_ADMIN_PASSWORD:?Set BLUEPORTAL_DEMO_ADMIN_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${KEYCLOAK_HOST_PORT:-8080}:8080"
+    volumes:
+      # Version-controlled realm definition, imported automatically on first start.
+      - ./keycloak/realm:/opt/keycloak/data/import:ro
+    healthcheck:
+      # The image has no curl: speak HTTP to the management port with bash.
+      # Ready only when /health/ready answers "200" (it answers 503 while starting).
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q ' 200'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      # The very first start creates Keycloak's schema in MySQL (several minutes).
+      start_period: 900s
+
   app:
     build: ./app
     image: blueportal-app:dev
     restart: unless-stopped
     depends_on:
       mysql:
+        condition: service_healthy
+      keycloak:
         condition: service_healthy
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in .env (see README)}
@@ -72,10 +119,20 @@ services:
       BLUEPORTAL_DB_PASSWORD: ${BLUEPORTAL_DB_PASSWORD:?Set BLUEPORTAL_DB_PASSWORD in .env (see README)}
       EMPLOYEES_DB_NAME: employees
       GUNICORN_WORKERS: ${GUNICORN_WORKERS:-3}
-      # The root and test-user passwords are deliberately NOT given to the app.
+      # OpenID Connect (Keycloak). Browser-facing URLs use localhost;
+      # server-to-server calls (token, userinfo, keys) use the internal name.
+      KEYCLOAK_PUBLIC_URL: http://localhost:${KEYCLOAK_HOST_PORT:-8080}
+      KEYCLOAK_INTERNAL_URL: http://keycloak:8080
+      KEYCLOAK_REALM: blueportal
+      OIDC_RP_CLIENT_ID: blueportal-web
+      BLUEPORTAL_OIDC_CLIENT_SECRET: ${BLUEPORTAL_OIDC_CLIENT_SECRET:?Set BLUEPORTAL_OIDC_CLIENT_SECRET in .env}
+      # Root, test-user, Keycloak-admin and demo passwords are deliberately NOT given to the app.
     ports:
       # Local access only until Caddy provides HTTPS in Phase 4.
       - "127.0.0.1:${APP_HOST_PORT:-8000}:8000"
+    volumes:
+      # Realm file, read-only: lets "manage.py verify_identity_mappings" check demo mappings.
+      - ./keycloak/realm:/opt/blueportal/keycloak:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz/', timeout=4)"]
       interval: 15s
@@ -99,6 +156,10 @@ services:
       BLUEPORTAL_DB_USER: ${BLUEPORTAL_DB_USER:-blueportal_app}
       BLUEPORTAL_TEST_DB_USER: ${BLUEPORTAL_TEST_DB_USER:-blueportal_test}
       BLUEPORTAL_TEST_DB_PASSWORD: ${BLUEPORTAL_TEST_DB_PASSWORD:?Set BLUEPORTAL_TEST_DB_PASSWORD in .env (run scripts/new-env.ps1)}
+      # Tests never contact Keycloak: token/userinfo calls are simulated.
+      BLUEPORTAL_OIDC_CLIENT_SECRET: test-only-client-secret
+    volumes:
+      - ./keycloak/realm:/opt/blueportal/keycloak:ro
     command: ["python", "manage.py", "test", "--settings=blueportal.settings_test", "--noinput", "-v", "2"]
 
 volumes:

@@ -32,7 +32,9 @@ RUN chown blueportal:blueportal /app
 USER blueportal
 
 # Collect static files at build time (no database or real secret needed).
-RUN DJANGO_SECRET_KEY=build-only-not-a-secret python manage.py collectstatic --noinput
+RUN DJANGO_SECRET_KEY=build-only-not-a-secret \
+    BLUEPORTAL_OIDC_CLIENT_SECRET=build-only-not-a-secret \
+    python manage.py collectstatic --noinput
 
 EXPOSE 8000
 CMD ["sh", "/app/docker/entrypoint.sh"]

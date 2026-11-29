@@ -7,7 +7,8 @@
     - Never changes or removes a setting that already exists in .env.
     - Never prints the generated secrets.
     - Secrets are random letters/digits from a cryptographic generator:
-      32 characters for passwords, 64 for DJANGO_SECRET_KEY.
+      32 characters for passwords, 64 for DJANGO_SECRET_KEY, 16 for the
+      demonstration sign-in passwords (BLUEPORTAL_DEMO_*_PASSWORD).
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\scripts\new-env.ps1
@@ -42,6 +43,8 @@ function Resolve-Line([string]$Line) {
         $name = $Matches[1]
         $length = 32
         if ($name -like '*SECRET_KEY') { $length = 64 }
+        # Demo sign-in passwords are typed by people: shorter, still random.
+        if ($name -like '*_DEMO_*_PASSWORD') { $length = 16 }
         return "$name=$(New-Secret $length)"
     }
     return $Line

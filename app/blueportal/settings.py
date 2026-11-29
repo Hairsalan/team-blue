@@ -55,12 +55,16 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "django.contrib.humanize",
-    # BluePortal modules
+    "mozilla_django_oidc",
+    # BluePortal modules ("hr" before "accounts": role permissions reference HR models)
     "apps.core",
     "apps.hr",
+    "apps.audit",
+    "apps.accounts",
     "apps.dashboard",
     "apps.directory",
     "apps.departments",
+    "apps.administration",
 ]
 
 MIDDLEWARE = [
@@ -70,6 +74,11 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    # Every view requires sign-in unless explicitly marked @login_not_required.
+    "django.contrib.auth.middleware.LoginRequiredMiddleware",
+    "apps.accounts.middleware.SessionHintMiddleware",
+    # Silently re-checks the Keycloak session (and re-syncs roles) every few minutes.
+    "mozilla_django_oidc.middleware.SessionRefresh",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -88,6 +97,7 @@ TEMPLATES = [
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
                 "apps.core.context_processors.portal",
+                "apps.accounts.context_processors.identity",
             ],
         },
     },
@@ -186,14 +196,66 @@ DIRECTORY_PAGE_SIZES = (25, 50, 100)
 
 
 # ---------------------------------------------------------------------------
-# Authentication (Keycloak OIDC arrives in Phase 3)
+# Authentication: Keycloak single sign-on (OpenID Connect, authorization code
+# flow with PKCE). There is no password login in BluePortal itself.
 # ---------------------------------------------------------------------------
+AUTHENTICATION_BACKENDS = ["apps.accounts.backends.BluePortalOIDCBackend"]
+
+LOGIN_URL = "accounts:login"
+LOGIN_REDIRECT_URL = "dashboard:index"
+LOGIN_REDIRECT_URL_FAILURE = "/accounts/login/?failed=1"
+
+KEYCLOAK_PUBLIC_URL = env("KEYCLOAK_PUBLIC_URL", "http://localhost:8080").rstrip("/")      # browser
+KEYCLOAK_INTERNAL_URL = env("KEYCLOAK_INTERNAL_URL", "http://keycloak:8080").rstrip("/")   # server-to-server
+KEYCLOAK_REALM = env("KEYCLOAK_REALM", "blueportal")
+_PUBLIC_REALM = f"{KEYCLOAK_PUBLIC_URL}/realms/{KEYCLOAK_REALM}"
+_INTERNAL_REALM = f"{KEYCLOAK_INTERNAL_URL}/realms/{KEYCLOAK_REALM}"
+
+OIDC_OP_ISSUER = _PUBLIC_REALM  # checked against the "iss" claim of every ID token
+OIDC_OP_AUTHORIZATION_ENDPOINT = f"{_PUBLIC_REALM}/protocol/openid-connect/auth"
+OIDC_OP_LOGOUT_ENDPOINT = f"{_PUBLIC_REALM}/protocol/openid-connect/logout"
+OIDC_OP_TOKEN_ENDPOINT = f"{_INTERNAL_REALM}/protocol/openid-connect/token"
+OIDC_OP_USER_ENDPOINT = f"{_INTERNAL_REALM}/protocol/openid-connect/userinfo"
+OIDC_OP_JWKS_ENDPOINT = f"{_INTERNAL_REALM}/protocol/openid-connect/certs"
+KEYCLOAK_ADMIN_CONSOLE_URL = f"{KEYCLOAK_PUBLIC_URL}/admin/master/console/#/{KEYCLOAK_REALM}/users"
+KEYCLOAK_ACCOUNT_URL = f"{_PUBLIC_REALM}/account/"
+
+OIDC_RP_CLIENT_ID = env("OIDC_RP_CLIENT_ID", "blueportal-web")
+OIDC_RP_CLIENT_SECRET = env_required("BLUEPORTAL_OIDC_CLIENT_SECRET")
+OIDC_RP_SIGN_ALGO = "RS256"
+OIDC_RP_SCOPES = "openid profile email"
+OIDC_USE_NONCE = True
+OIDC_USE_PKCE = True
+OIDC_PKCE_CODE_CHALLENGE_METHOD = "S256"
+OIDC_STORE_ID_TOKEN = True          # needed as id_token_hint for single logout
+OIDC_STORE_ACCESS_TOKEN = False
+OIDC_CREATE_USER = True
+OIDC_TIMEOUT = 10
+# Re-validate the Keycloak session (and re-sync roles) every 5 minutes.
+OIDC_RENEW_ID_TOKEN_EXPIRY_SECONDS = 300
+OIDC_EXEMPT_URLS = ["accounts:login", "accounts:logout", "accounts:logged_out", "core:healthz"]
+
+# ---------------------------------------------------------------------------
+# Sessions: server-side (database), 1 hour of inactivity, gone when the
+# browser closes. Django rotates the session key at login (no fixation).
+# ---------------------------------------------------------------------------
+SESSION_COOKIE_NAME = "bp_session"
+SESSION_COOKIE_AGE = int(env("SESSION_IDLE_SECONDS", "3600"))
+SESSION_SAVE_EVERY_REQUEST = True       # sliding inactivity timeout
+SESSION_EXPIRE_AT_BROWSER_CLOSE = True
+# Set to true once HTTPS is in place (Phase 4, Caddy).
+SESSION_COOKIE_SECURE = env_bool("DJANGO_SECURE_COOKIES", False)
+CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
+
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
+
+#: Realm definition mounted read-only into the container (identity mapping checks).
+KEYCLOAK_REALM_FILE = env("KEYCLOAK_REALM_FILE", "/opt/blueportal/keycloak/blueportal-realm.json")
 
 
 # ---------------------------------------------------------------------------

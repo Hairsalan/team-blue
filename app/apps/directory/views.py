@@ -1,9 +1,12 @@
+from django.contrib.auth.decorators import permission_required
 from django.http import Http404
 from django.shortcuts import render
 from django.views.decorators.http import require_GET
 
+from apps.accounts import authorization
 from apps.core.pagination import CachedCountPaginator
 from apps.hr import selectors
+from apps.hr.models import CURRENT_TO_DATE
 
 from .forms import DirectoryFilterForm
 
@@ -17,6 +20,7 @@ def paginate(queryset, request, per_page):
 
 
 @require_GET
+@permission_required("hr.view_employee", raise_exception=True)
 def employee_list(request):
     departments = selectors.list_departments()
     form = DirectoryFilterForm(request.GET or None, departments=departments, titles=selectors.job_titles())
@@ -56,9 +60,54 @@ def employee_list(request):
     )
 
 
+def summarize_salaries(history):
+    """Headline figures for a salary history (oldest first)."""
+    if not history:
+        return None
+    first, last = history[0], history[-1]
+    rows = []
+    previous = None
+    for row in history:
+        change = None
+        if previous:
+            change = (row.salary - previous.salary) / previous.salary * 100
+        rows.append({"salary": row.salary, "from_date": row.from_date, "to_date": row.to_date,
+                     "is_current": row.to_date == CURRENT_TO_DATE, "change": change})
+        previous = row
+    growth = (last.salary - first.salary) / first.salary * 100 if first.salary else None
+    return {
+        "latest": last.salary,
+        "latest_is_current": last.to_date == CURRENT_TO_DATE,
+        "first": first.salary,
+        "growth": growth,
+        "changes": len(history) - 1,
+        "rows": list(reversed(rows)),  # newest first for display
+    }
+
+
 @require_GET
+@permission_required("hr.view_employee", raise_exception=True)
 def employee_detail(request, emp_no):
     profile = selectors.get_employee_profile(emp_no)
     if profile is None:
         raise Http404("Employee not found")
-    return render(request, "directory/employee_detail.html", {"profile": profile, "employee": profile.employee})
+
+    user = request.user
+    show_salary = authorization.can_view_salary(user, emp_no)
+    show_personal = authorization.can_view_sensitive_details(user, emp_no)
+    salary = None
+    if show_salary:
+        salary = summarize_salaries(authorization.salary_history_for(request, emp_no))
+    if show_salary or show_personal:
+        fields = (["salary_history"] if show_salary else []) + (["birth_date", "gender"] if show_personal else [])
+        authorization.record_sensitive_view(request, emp_no, fields)
+
+    return render(request, "directory/employee_detail.html", {
+        "profile": profile,
+        "employee": profile.employee,
+        "show_salary": show_salary,
+        "show_personal": show_personal,
+        "salary": salary,
+        "is_own_record": authorization.is_own_record(user, emp_no),
+        "access_basis": authorization.access_basis(user, emp_no),
+    })

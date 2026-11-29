@@ -1,0 +1,45 @@
+{% extends "core/base.html" %}
+{% load bp_tags %}
+{% block title %}Audit log{% endblock %}
+
+{% block header %}
+<div class="page-header">
+  <div>
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><ol><li><a href="{% url 'administration:overview' %}">Administration</a></li><li aria-current="page">Audit log</li></ol></nav>
+    <h1 class="page-title">Audit log</h1>
+    <p class="page-subtitle">Sign-ins, sensitive-data access and administrative changes. Records cannot be edited or deleted.</p>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<section class="card">
+  <div class="filters">
+    <nav class="tabs" aria-label="Category">
+      <a href="{% querystring category=None page=None %}"{% if not category %} aria-current="page"{% endif %}>All</a>
+      {% for value, label in categories %}<a href="{% querystring category=value page=None %}"{% if value == category %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+    </nav>
+  </div>
+  <div class="table-wrap">
+    <table class="table table--compact">
+      <thead><tr><th scope="col">Time (UTC)</th><th scope="col">Category</th><th scope="col">Action</th><th scope="col">Outcome</th><th scope="col">User</th><th scope="col">Subject</th><th scope="col" class="hide-sm">Details</th><th scope="col" class="hide-sm">IP address</th></tr></thead>
+      <tbody>
+        {% for event in events %}
+        <tr>
+          <td class="nowrap">{{ event.created_at|date:"Y-m-d H:i:s" }}</td>
+          <td>{{ event.get_category_display }}</td>
+          <td><code>{{ event.action }}</code></td>
+          <td><span class="badge badge--{% if event.outcome == 'success' %}good{% else %}warn{% endif %}">{{ event.get_outcome_display }}</span></td>
+          <td>{{ event.actor_username|default:"anonymous" }}</td>
+          <td>{% if event.target_emp_no %}<a href="{% url 'directory:detail' event.target_emp_no %}">#{{ event.target_emp_no }}</a>{% else %}{{ event.target|default:"—" }}{% endif %}</td>
+          <td class="hide-sm muted small">{% for key, value in event.detail.items %}{{ key }}: {{ value }}{% if not forloop.last %}; {% endif %}{% empty %}—{% endfor %}</td>
+          <td class="hide-sm nowrap muted">{{ event.ip_address|default:"—" }}</td>
+        </tr>
+        {% empty %}<tr><td colspan="8" class="muted">No events.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "core/partials/pagination.html" %}
+</section>
+{% endblock %}

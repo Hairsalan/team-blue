@@ -1,0 +1,9 @@
+{% extends "accounts/auth_base.html" %}
+{% load bp_tags %}
+{% block title %}Signed out{% endblock %}
+{% block content %}
+<h1 class="auth-card__title">You are signed out</h1>
+<p class="auth-card__text">Your BluePortal session and your single sign-on session have both ended.
+  On a shared computer, close the browser to be completely safe.</p>
+<a class="btn btn--primary btn--block" href="{% url 'accounts:login' %}">Sign in again</a>
+{% endblock %}

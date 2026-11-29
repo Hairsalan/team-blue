@@ -20,16 +20,31 @@
         <span><span class="brand__name">BluePortal</span><span class="brand__tag">HR Management Portal</span></span>
       </a>
     </div>
+    {% if bp_identity %}
     <nav class="sidebar__nav">
+      {% if perms.accounts.view_hr_dashboard %}
       <p class="nav__section">Overview</p>
       <a class="nav__link{% if nav == 'dashboard' %} is-active{% endif %}" href="{% url 'dashboard:index' %}"{% if nav == 'dashboard' %} aria-current="page"{% endif %}>{% icon 'dashboard' %}<span>Dashboard</span></a>
+      {% endif %}
       <p class="nav__section">People</p>
-      <a class="nav__link{% if nav == 'directory' %} is-active{% endif %}" href="{% url 'directory:list' %}"{% if nav == 'directory' %} aria-current="page"{% endif %}>{% icon 'users' %}<span>Employee directory</span></a>
+      {% if bp_identity.emp_no %}
+      <a class="nav__link{% if nav == 'directory' and employee.emp_no == bp_identity.emp_no %} is-active{% endif %}" href="{% url 'accounts:me' %}">{% icon 'id' %}<span>My profile</span></a>
+      {% endif %}
+      {% if perms.hr.view_employee %}
+      <a class="nav__link{% if nav == 'directory' and employee.emp_no != bp_identity.emp_no %} is-active{% endif %}" href="{% url 'directory:list' %}"{% if nav == 'directory' and not employee %} aria-current="page"{% endif %}>{% icon 'users' %}<span>Employee directory</span></a>
+      {% endif %}
+      {% if perms.hr.view_department %}
       <a class="nav__link{% if nav == 'departments' %} is-active{% endif %}" href="{% url 'departments:list' %}"{% if nav == 'departments' %} aria-current="page"{% endif %}>{% icon 'building' %}<span>Departments</span></a>
+      {% endif %}
+      {% if perms.accounts.manage_user_access %}
+      <p class="nav__section">Administration</p>
+      <a class="nav__link{% if nav == 'administration' %} is-active{% endif %}" href="{% url 'administration:overview' %}"{% if nav == 'administration' %} aria-current="page"{% endif %}>{% icon 'shield' %}<span>Administration</span></a>
+      {% endif %}
     </nav>
+    {% endif %}
     <div class="sidebar__footer">
       <div class="env-chip"><span class="dot" aria-hidden="true"></span>Local development</div>
-      <p>{{ APP_PHASE }} build. Sign-in and role-based access arrive in Phase 3.</p>
+      <p>Single sign-on by Keycloak (OpenID Connect) with local demonstration accounts.</p>
     </div>
   </aside>
   <div class="sidebar-backdrop" data-sidebar-close hidden></div>
@@ -37,18 +52,37 @@
   <div class="main">
     <header class="topbar">
       <button class="icon-btn topbar__menu" type="button" data-sidebar-toggle aria-controls="sidebar" aria-expanded="false" aria-label="Open navigation">{% icon 'menu' %}</button>
+      {% if perms.hr.view_employee %}
       <form class="topbar__search" role="search" action="{% url 'directory:list' %}" method="get">
         {% icon 'search' 16 %}
         <label class="visually-hidden" for="global-search">Search employees</label>
         <input id="global-search" type="search" name="q" maxlength="60" autocomplete="off" placeholder="Search employees by name or number">
       </form>
+      {% endif %}
       <div class="topbar__actions">
-        <span class="badge badge--outline" title="Authentication and roles are implemented in Phase 3">{% icon 'shield' 14 %}Demo mode · no sign-in</span>
         <button class="icon-btn" type="button" data-theme-toggle aria-label="Toggle dark mode">{% icon 'moon' %}</button>
+        {% if bp_identity %}
+        <div class="usermenu">
+          <span class="avatar" aria-hidden="true">{{ bp_identity.initials }}</span>
+          <div class="usermenu__text">
+            <span class="usermenu__name">{{ bp_identity.name }}</span>
+            <span class="usermenu__roles">{% for role in bp_identity.roles %}<span class="role-tag role-tag--{{ role.code }}">{{ role.label }}</span>{% endfor %}</span>
+          </div>
+          <form method="post" action="{% url 'accounts:logout' %}">
+            {% csrf_token %}
+            <button class="btn btn--secondary btn--sm" type="submit">Sign out</button>
+          </form>
+        </div>
+        {% endif %}
       </div>
     </header>
 
     <main id="main" class="content" tabindex="-1">
+      {% if messages %}
+      <div class="flash-stack" role="status">
+        {% for message in messages %}<div class="flash flash--{{ message.level_tag }}">{{ message }}</div>{% endfor %}
+      </div>
+      {% endif %}
       {% block header %}{% endblock %}
       {% block content %}{% endblock %}
     </main>

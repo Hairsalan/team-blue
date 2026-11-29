@@ -65,3 +65,19 @@ STORAGES = {
 }
 
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]  # speed only; test data
+
+# Tests never contact Keycloak: token, key and userinfo calls are simulated.
+# Unroutable ".test" host names make any accidental network call fail loudly.
+KEYCLOAK_PUBLIC_URL = "http://keycloak.invalid.test"
+KEYCLOAK_INTERNAL_URL = "http://keycloak-internal.invalid.test"
+_TEST_REALM = f"{KEYCLOAK_PUBLIC_URL}/realms/blueportal"
+_TEST_INTERNAL = f"{KEYCLOAK_INTERNAL_URL}/realms/blueportal"
+OIDC_OP_ISSUER = _TEST_REALM
+OIDC_OP_AUTHORIZATION_ENDPOINT = f"{_TEST_REALM}/protocol/openid-connect/auth"
+OIDC_OP_LOGOUT_ENDPOINT = f"{_TEST_REALM}/protocol/openid-connect/logout"
+OIDC_OP_TOKEN_ENDPOINT = f"{_TEST_INTERNAL}/protocol/openid-connect/token"
+OIDC_OP_USER_ENDPOINT = f"{_TEST_INTERNAL}/protocol/openid-connect/userinfo"
+OIDC_OP_JWKS_ENDPOINT = f"{_TEST_INTERNAL}/protocol/openid-connect/certs"
+KEYCLOAK_ADMIN_CONSOLE_URL = f"{KEYCLOAK_PUBLIC_URL}/admin/master/console/#/blueportal/users"
+KEYCLOAK_ACCOUNT_URL = f"{_TEST_REALM}/account/"
+OIDC_RP_CLIENT_SECRET = "test-only-client-secret"

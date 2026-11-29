@@ -1,3 +1,4 @@
+from django.contrib.auth.decorators import permission_required
 from django.http import Http404
 from django.shortcuts import render
 from django.views.decorators.http import require_GET
@@ -14,6 +15,7 @@ STATUS_TABS = [
 
 
 @require_GET
+@permission_required("hr.view_department", raise_exception=True)
 def department_list(request):
     departments = selectors.department_overview()
     totals = selectors.workforce_totals()
@@ -25,6 +27,7 @@ def department_list(request):
 
 
 @require_GET
+@permission_required("hr.view_department", raise_exception=True)
 def department_detail(request, dept_no):
     department = selectors.get_department(dept_no)
     if department is None:
