@@ -5,7 +5,8 @@ from django.urls import reverse
 
 from apps.hr.tests.base import HRTestCase, QueryCounter
 
-LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "dashboard-tests"}}
+LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "dashboard-tests"},
+          "fallback": {"BACKEND": "django.core.cache.backends.dummy.DummyCache"}}
 
 
 class DashboardViewTests(HRTestCase):

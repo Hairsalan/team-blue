@@ -9,6 +9,7 @@ anything the browser says about who may do what.
     Administrator                      nothing, unless Keycloak also grants HR
 """
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
@@ -18,6 +19,7 @@ from django.utils import timezone
 
 from apps.accounts.authorization import employee_number
 from apps.audit.services import Category, Outcome, record
+from apps.core import caching
 
 from .models import Ticket, TicketComment, TicketEvent
 
@@ -97,10 +99,28 @@ def hr_staff():
             .distinct().order_by("first_name", "last_name", "username"))
 
 
+#: Cache key of the HR overview counts (numbers only, never ticket contents).
+STATUS_COUNTS_KEY = "bp:tickets:v1:status-counts"
+
+
 def status_counts():
-    counts = dict(Ticket.objects.values_list("status").annotate(n=Count("id")).order_by())
-    unassigned = Ticket.objects.filter(status__in=Ticket.ACTIVE_STATUSES, assignee__isnull=True).count()
-    return {**{status: counts.get(status, 0) for status in Ticket.Status.values}, "unassigned": unassigned}
+    """Number of requests per status, plus active unassigned ones (HR overview).
+
+    Cached briefly (Redis, then MySQL cache) and invalidated whenever a request
+    is created or its status or assignee changes. Callers check the HR
+    permission first; the counts are the same for every HR user.
+    """
+    def compute():
+        counts = dict(Ticket.objects.values_list("status").annotate(n=Count("id")).order_by())
+        unassigned = Ticket.objects.filter(status__in=Ticket.ACTIVE_STATUSES, assignee__isnull=True).count()
+        return {**{status: counts.get(status, 0) for status in Ticket.Status.values}, "unassigned": unassigned}
+
+    return caching.get_or_compute(STATUS_COUNTS_KEY, compute, settings.TICKET_COUNTS_CACHE_SECONDS)
+
+
+def _invalidate_counts():
+    # After the transaction commits, so no reader caches the pre-change counts.
+    transaction.on_commit(lambda: caching.invalidate(STATUS_COUNTS_KEY))
 
 
 # --------------------------------------------------------------- changing
@@ -129,6 +149,7 @@ def create_ticket(request, *, category, subject, description):
     )
     _event(ticket, TicketEvent.Kind.CREATED, user, to_value=ticket.get_status_display())
     _audit(request, "ticket.create", ticket, category=category)
+    _invalidate_counts()
     return ticket
 
 
@@ -193,4 +214,6 @@ def update_ticket(request, ticket, *, status=None, priority=None, assignee=None,
         changed.append("assignee")
     if changed:
         ticket.save()
+        if {"status", "assignee"} & set(changed):
+            _invalidate_counts()
     return changed

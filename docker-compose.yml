@@ -7,6 +7,7 @@
 #   mysql            - MySQL 8.4 LTS (Phase 1)
 #   keycloak         - Keycloak identity provider, OpenID Connect SSO (Phase 3)
 #   app              - BluePortal Django 5.2 application (Phase 2)
+#   redis            - Redis cache for non-sensitive statistics (Phase 8)
 #   tests            - automated test suite, run on demand (Phase 2)
 #   jenkins          - Jenkins CI/CD controller, profile "ci", on demand (Phase 6)
 #   jenkins-agent    - Jenkins build/deploy agent with Docker access, profile "ci" (Phase 6)
@@ -163,6 +164,48 @@ services:
       # The very first start creates Keycloak's schema in MySQL (several minutes).
       start_period: 900s
 
+  redis:
+    # Cache for non-sensitive, role-independent data (Phase 8). No port is
+    # published: only containers on the private network reach it. Pure cache:
+    # no persistence (RDB/AOF off), 128 MB with LRU eviction; BluePortal keeps
+    # working (MySQL cache fallback) if it is stopped or emptied.
+    image: redis:8.10.3-alpine
+    restart: unless-stopped
+    user: redis                     # never root, also with the custom command below
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env (run scripts/new-env.ps1)}
+      REDIS_TEST_PASSWORD: ${REDIS_TEST_PASSWORD:?Set REDIS_TEST_PASSWORD in .env (run scripts/new-env.ps1)}
+    # Least-privilege ACL users, written to a private file inside the container
+    # at start (passwords never appear on a command line):
+    #   default          disabled
+    #   blueportal       the application: keys "blueportal:*" only
+    #   blueportal_test  the automated tests: keys "blueportal-test:*" only
+    # Both: read/write/key commands only, no @dangerous commands (FLUSHALL,
+    # FLUSHDB, KEYS, CONFIG, DEBUG, ...); both may run INFO (server statistics only).
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        umask 077 &&
+        printf '%s\n'
+        'user default off'
+        "user blueportal on >$$REDIS_PASSWORD ~blueportal:* resetchannels -@all +@read +@write +@keyspace +@connection +@transaction -@dangerous +info"
+        "user blueportal_test on >$$REDIS_TEST_PASSWORD ~blueportal-test:* resetchannels -@all +@read +@write +@keyspace +@connection +@transaction -@dangerous +info"
+        > /tmp/users.acl &&
+        exec redis-server --aclfile /tmp/users.acl
+        --maxmemory 128mb --maxmemory-policy allkeys-lru
+        --save '' --appendonly no
+        --protected-mode yes --port 6379
+    tmpfs:
+      - /data                        # nothing is written to disk
+    mem_limit: 192m
+    healthcheck:
+      # REDISCLI_AUTH keeps the password off the command line.
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli --no-auth-warning --user blueportal ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
   app:
     build:
       context: ./app
@@ -178,6 +221,8 @@ services:
         condition: service_healthy
       caddy-ca-export:
         condition: service_completed_successfully
+      redis:
+        condition: service_healthy
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in .env (see README)}
       DJANGO_DEBUG: ${DJANGO_DEBUG:-false}
@@ -201,6 +246,11 @@ services:
       BLUEPORTAL_OIDC_CLIENT_SECRET: ${BLUEPORTAL_OIDC_CLIENT_SECRET:?Set BLUEPORTAL_OIDC_CLIENT_SECRET in .env}
       # HR document repository (Phase 5): upload size limit in MB.
       DOCUMENT_MAX_UPLOAD_MB: ${DOCUMENT_MAX_UPLOAD_MB:-10}
+      # Redis cache (Phase 8): ACL user "blueportal", keys "blueportal:*" only.
+      REDIS_HOST: redis
+      REDIS_USERNAME: blueportal
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env (run scripts/new-env.ps1)}
+      HR_STATS_CACHE_SECONDS: ${HR_STATS_CACHE_SECONDS:-86400}
       # Root, test-user, Keycloak-admin and demo passwords are deliberately NOT given to the app.
     # No host port: browsers reach the app only through Caddy (HTTPS).
     # Named volumes only (no bind mounts): the container is the same whether
@@ -239,6 +289,9 @@ services:
       BLUEPORTAL_TEST_DB_PASSWORD: ${BLUEPORTAL_TEST_DB_PASSWORD:?Set BLUEPORTAL_TEST_DB_PASSWORD in .env (run scripts/new-env.ps1)}
       # Tests never contact Keycloak: token/userinfo calls are simulated.
       BLUEPORTAL_OIDC_CLIENT_SECRET: test-only-client-secret
+      # Redis tests use their own ACL user (keys "blueportal-test:*" only), never the app's.
+      REDIS_HOST: redis
+      REDIS_TEST_PASSWORD: ${REDIS_TEST_PASSWORD:?Set REDIS_TEST_PASSWORD in .env (run scripts/new-env.ps1)}
     command: ["python", "manage.py", "test", "--settings=blueportal.settings_test", "--noinput", "-v", "2"]
 
   jenkins:

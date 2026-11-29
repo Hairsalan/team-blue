@@ -5,12 +5,13 @@ university enterprise systems project. It is designed as a **modular monolith**:
 one Django application made of clearly separated modules, backed by MySQL, secured
 with Keycloak single sign-on, served over HTTPS by Caddy, and built and deployed by Jenkins.
 
-> **Current status: Phase 7 complete (final hardening and submission preparation).** BluePortal
+> **Current status: Phase 8 complete (Redis cache).** BluePortal
 > is a secure HR portal over HTTPS with Keycloak single sign-on, role-based access, HR requests, a
 > document repository and an audit log, built and deployed from GitHub by **Jenkins**
-> (<https://jenkins.blueportal.localhost>). Phase 7 added a strict Content Security Policy and
-> active-content PDF rejection. **246 automated tests, 62 live sign-in/HTTPS checks, 59 live
-> workflow checks and 38 live Jenkins checks pass** ([test results](docs/test-results.md)).
+> (<https://jenkins.blueportal.localhost>). Phase 8 added **Redis** as the primary cache for
+> non-sensitive statistics: the HR dashboard answers in ~0.2 s instead of ~8.5 s, with the MySQL
+> cache as fallback when Redis is down. **263 automated tests, 62 live sign-in/HTTPS checks, 59 live
+> workflow checks and 38 live Jenkins checks pass** (Phase 7 evidence: [test results](docs/test-results.md)).
 > (BluePortal does **not** use Active Directory; the demo users live in Keycloak.)
 >
 > **Submission documents**: [test results](docs/test-results.md) ·
@@ -34,15 +35,16 @@ with Keycloak single sign-on, served over HTTPS by Caddy, and built and deployed
 10. [HR requests and documents](#hr-requests-and-documents)
 11. [URLs](#urls)
 12. [Keycloak administration](#keycloak-administration)
-13. [Jenkins CI/CD](#jenkins-cicd)
-14. [Everyday commands](#everyday-commands)
-15. [Automated tests](#automated-tests)
-16. [Upgrading an existing installation](#upgrading-an-existing-installation)
-17. [Resetting (destructive)](#resetting-destructive)
-18. [Troubleshooting](#troubleshooting)
-19. [Security notes](#security-notes)
-20. [Roadmap](#roadmap)
-21. [Data source and licence](#data-source-and-licence)
+13. [Redis cache](#redis-cache)
+14. [Jenkins CI/CD](#jenkins-cicd)
+15. [Everyday commands](#everyday-commands)
+16. [Automated tests](#automated-tests)
+17. [Upgrading an existing installation](#upgrading-an-existing-installation)
+18. [Resetting (destructive)](#resetting-destructive)
+19. [Troubleshooting](#troubleshooting)
+20. [Security notes](#security-notes)
+21. [Roadmap](#roadmap)
+22. [Data source and licence](#data-source-and-licence)
 
 ---
 
@@ -75,12 +77,12 @@ with Keycloak single sign-on, served over HTTPS by Caddy, and built and deployed
 | Identity provider | **Keycloak 26.8.2**, realm `blueportal`, OpenID Connect authorization-code flow with PKCE |
 | Application server | gunicorn 23, static files via WhiteNoise |
 | Database | **MySQL 8.4 LTS**: `employees` (read-only), `blueportal` (app), `keycloak` (identity) |
-| Caching | Django's built-in database cache (no Redis) |
+| Caching | **Redis 8.10.3** (primary, in memory, Django's built-in `RedisCache` with redis-py 8.2.0) + Django's database cache in MySQL (durable second tier and outage fallback) |
 | Document files | Private Docker volume `document_data` (metadata in MySQL `blueportal`) |
 | Containers | **Docker Compose** |
 | CI/CD | **Jenkins 2.580.3 LTS** (JDK 21), configuration as code, plugin `oic-auth` 4.737 for Keycloak SSO, separate Docker build agent |
 
-Deliberately **not** used: Kafka, Redis, Camunda, microservices, Kubernetes (documented as future
+Deliberately **not** used: Kafka, Camunda, microservices, Kubernetes (Redis was added in Phase 8, as a cache only) (documented as future
 extensions in [docs/architecture.md](docs/architecture.md#future-extensions)).
 
 ## Architecture overview
@@ -321,6 +323,86 @@ Keycloak's own administrator (not a BluePortal user) is `kcadmin`; its password 
 **Link an account to an employee:** Users → user → `Employee number` (administrators only), then
 `docker compose exec app python manage.py verify_identity_mappings`.
 
+## Redis cache
+
+Redis (Phase 8) makes the HR statistics fast without changing what anyone may see. It is a
+**cache only**: losing its contents, or Redis itself, never loses data or features.
+
+```
+  Browser ─HTTPS─► Caddy ─► BluePortal (Django, 3 gunicorn workers)
+                                │ 1. permission check (RBAC) FIRST, for every request
+                                │ 2. apps/core/caching.py: get_or_compute(key)
+                                ▼
+            ┌──────────── Redis 8.10.3 (service "redis") ────────────┐  L1: in memory, 128 MB, LRU,
+            │ private Docker network only · no host port · no disk   │  no persistence; ACL user
+            └────────────────────────────────────────────────────────┘  "blueportal" = keys blueportal:*
+                                │ miss, or Redis unreachable (circuit breaker)
+                                ▼
+            MySQL table bp_cache (Django database cache)                L2: durable, refills Redis,
+                                │ miss                                  serves during Redis outages
+                                ▼
+            MySQL "employees" (read-only) / "blueportal": compute, then store in L2 and L1
+```
+
+**What is cached** (identical for every user, never personal):
+
+| Data | Key (namespace `blueportal:1:` + …) | TTL |
+|---|---|---|
+| Dashboard statistics: workforce totals, average tenure, department overview, headcount per title (all and per department), hires per year, gender split (aggregate), latest hires, data snapshot date | `bp:hr:v1:totals`, `…:avg-tenure`, `…:dept-overview`, `…:titles-headcount:<dept or all>`, `…:hires-by-year`, `…:gender-split`, `…:recent-hires:<n>`, `…:snapshot` | 24 h (`HR_STATS_CACHE_SECONDS`) |
+| Reference data: departments, job titles | `bp:hr:v1:departments`, `bp:hr:v1:titles` | 24 h |
+| Directory result counts (number only), one entry per distinct filter combination | `bp:count:<SHA-256 of the SQL and every parameter>` | 24 h |
+| HR request counts per status (numbers only) | `bp:tickets:v1:status-counts` | 5 min, **and removed whenever a request is created or its status/assignee changes** |
+
+**Never cached**: salaries, birth dates or other personal data, profiles, ticket or document
+contents, internal notes, restricted documents, the audit log, sessions (they stay in MySQL), tokens
+or passwords. Every page checks permissions **before** reading the cache, and no key depends on the
+user, so one user's request can never fill or read another user's data. A test dumps every cached
+value after HR and employee activity and checks this.
+
+**TTL and invalidation.** The `employees` data never changes, so statistics live for 24 h (this
+bounds memory, not correctness). Ticket counts are invalidated on every change (after the database
+commit) and expire after 5 minutes as a safety net. Redis evicts the least recently used keys if
+the 128 MB limit is ever reached.
+
+**When Redis is down** (stopped, crashed, restarted), BluePortal keeps working:
+- Values come from the MySQL cache table, or are computed.
+- The first request per gunicorn worker waits for the failed connection: about 3.5 s when the
+  container is stopped, because even the DNS lookup of `redis` fails slowly.
+- After that, Redis is skipped for 30 s; repeated failures double the pause up to 5 minutes.
+- One warning is logged per worker, and a recovery message when Redis answers again.
+- After a Redis restart, the MySQL tier refills Redis immediately.
+
+**Measured** (dashboard as `hr.demo` over HTTPS,
+[evidence](docs/evidence/redis-cache-measurement.txt)):
+
+| Scenario | Response time |
+|---|---|
+| empty cache (everything computed from MySQL) | 8,480 ms |
+| Redis hit (median of 10; +80 Redis hits, 0 misses) | 216 ms |
+| right after a Redis restart (MySQL tier refills Redis) | 222 ms |
+| Redis stopped: first request per worker | 3,576 ms |
+| Redis stopped: following requests (MySQL cache tier) | 306 ms |
+
+**Security.**
+- Redis is reachable only on the private Docker network; no port is published.
+- It runs as the non-root `redis` user, keeps nothing on disk, and holds at most 128 MB.
+- The default user is **disabled**. The app's ACL user `blueportal` may only use keys
+  `blueportal:*` and only read/write/key commands (no `FLUSHALL`, `CONFIG`, `KEYS`, `DEBUG`…;
+  `INFO` is allowed).
+- The tests use their own user `blueportal_test`, limited to `blueportal-test:*`, like the
+  separate MySQL test user.
+- Passwords are `REDIS_PASSWORD` / `REDIS_TEST_PASSWORD` in `.env`, generated by `new-env.ps1`.
+
+**Commands:**
+
+```powershell
+docker compose ps redis                                    # (healthy)?
+docker compose exec app python manage.py cache             # status: keys, memory, hits/misses, TTLs
+docker compose exec app python manage.py cache --check     # exit 1 if the app cannot reach Redis
+docker compose exec app python manage.py cache --refresh   # clear both tiers and pre-compute again
+docker compose exec app python manage.py cache --clear     # clear both tiers (BluePortal keys only)
+```
+
 ## Jenkins CI/CD
 
 Jenkins builds, tests and deploys BluePortal from GitHub
@@ -480,12 +562,15 @@ BluePortal's page footer (*build Jenkins #12 (3f2a…)*), so you can see what is
 | Stop only Jenkins | `docker compose stop jenkins-agent jenkins` |
 | **Live Jenkins checks** (HTTPS, SSO roles, break-glass, agent, job) | `python .\scripts\jenkins\verify-jenkins.py` (add `--build` to also start the pipeline as `hr.demo`) |
 | Jenkins logs | `docker compose logs jenkins --tail 50` · `docker compose logs jenkins-agent --tail 50` |
+| **Redis cache status** (keys, memory, hit ratio) | `docker compose exec app python manage.py cache` |
+| Refresh / clear the cache (both tiers) | `docker compose exec app python manage.py cache --refresh` · `--clear` |
+| Simulate a Redis outage (BluePortal keeps working) | `docker compose stop redis`, later `docker compose start redis` |
 | Stop (keeps all data) | `docker compose stop` |
 
 ## Automated tests
 
 ```powershell
-docker compose run --rm tests              # 246 tests, about 15 seconds
+docker compose run --rm tests              # 263 tests, about 20 seconds (needs Redis running)
 python .\scripts\sso\verify-sso.py         # 62 live sign-in and HTTPS checks
 python .\scripts\sso\verify-workflows.py   # 59 live HR-request and document checks
 python .\scripts\jenkins\verify-jenkins.py # 38 live Jenkins checks (needs: docker compose --profile ci up -d)
@@ -494,6 +579,19 @@ python .\scripts\jenkins\verify-jenkins.py # 38 live Jenkins checks (needs: dock
 Jenkins runs the same automated suite in every pipeline build and publishes it as a JUnit report
 (set `BLUEPORTAL_JUNIT_XML` to get the XML file outside Jenkins too).
 
+- **Phase 8 tests (17)**: run against the real Redis as the restricted `blueportal_test` user:
+  - connectivity and ACL (the test user cannot read app keys)
+  - miss then hit with TTL, cached `None`, TTL expiry
+  - the MySQL tier refilling Redis
+  - invalidation of both tiers, and namespace-only clearing
+  - the `cache` command
+  - dashboard repeat visits with zero HR queries
+  - directory count keys per filter
+  - ticket counts invalidated on create and status change
+  - permissions never bypassed by a warm cache
+  - no salary, birth date, ticket text or user name in any cached value
+  - Redis outage: every page works, one warning, zero HR queries on the MySQL tier, the `--check`
+    failure, and the retry pause doubling and resetting
 - **Phase 7 tests (8)**: the Content-Security-Policy (no `unsafe-inline`, `frame-ancestors 'none'`) and
   Permissions-Policy on pages, redirects and the sign-in page; every main page for all roles is free
   of inline scripts, inline styles, event handlers and `javascript:` URLs; PDFs with JavaScript,
@@ -536,6 +634,17 @@ Jenkins runs the same automated suite in every pipeline build and publishes it a
 Tests never touch real data (separate MySQL user without access to `employees` or `blueportal`).
 
 ## Upgrading an existing installation
+
+**From Phase 7 to Phase 8 (Redis)**, in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\new-env.ps1   # adds REDIS_PASSWORD, REDIS_TEST_PASSWORD
+docker compose up -d --build        # starts Redis, then the app (which now uses it)
+docker compose exec app python manage.py cache
+```
+
+Through Jenkins: after Phase 8 is merged into `main`, the pipeline starts Redis itself if it is not
+running (Validation) and checks that the new app version reaches it (Health check).
 
 **From Phase 5 to Phase 6 (Jenkins)**, in PowerShell:
 
@@ -611,6 +720,10 @@ Trusted Root Certification Authorities → "Caddy Local Authority").
 | Upload refused: "PDF files with scripts, launch actions or attached files…" | The PDF contains active content. Print or export it again as a plain PDF (e.g. *Microsoft Print to PDF*). |
 | A page looks unstyled or a chart is empty after a code change | Check the browser console for a *Content Security Policy* message: templates must not use inline `<script>`, `style=""` or `on…=` handlers (a test enforces this). |
 | Upload refused: "the maximum is 10.0 MB" (or the browser shows *413*) | Larger than `DOCUMENT_MAX_UPLOAD_MB` (Django) or 25 MB (Caddy). Compress the file or raise the limit in `.env` and run `docker compose up -d app`. |
+| `docker compose up` says `REDIS_PASSWORD` must be set | Run `scripts\new-env.ps1` once (adds the Phase 8 settings), then retry. |
+| `manage.py cache` says Redis is NOT reachable | `docker compose ps redis`; `docker compose up -d redis`; `docker compose logs redis`. BluePortal keeps working on the MySQL cache meanwhile. |
+| The dashboard is slow (several seconds) once | The cache was empty (first start, after `cache --clear`) or Redis just went down; later requests are fast again. `cache --refresh` pre-computes everything. |
+| `NOPERM` errors in `docker compose logs app` | The Redis ACL refused a command or key, by design (only `blueportal:*` keys, no dangerous commands). The app falls back to MySQL; report it as a bug. |
 | Nobody can be chosen in "Assignee" | Only HR users who have signed in at least once appear. Sign in once as `hr.demo`. |
 | `https://jenkins.blueportal.localhost` shows *502 Bad Gateway* | Jenkins is not running (it is in the `ci` profile): `docker compose --profile ci up -d`, wait for `(healthy)` (~2 min). |
 | `docker compose up` says `JENKINS_OIDC_CLIENT_SECRET` must be set | Run `scripts\new-env.ps1` once (adds the Phase 6 settings), then retry. |
@@ -638,6 +751,12 @@ Trusted Root Certification Authorities → "Caddy Local Authority").
 - **OIDC over TLS end to end**: the browser flow and Django's back channel (token, keys, userinfo)
   both use `https://sso.blueportal.localhost`, verified against the local CA, with a single issuer.
   Certificate verification is never disabled. Keycloak requires HTTPS for every request (`sslRequired=all`).
+- **Redis (Phase 8)**:
+  - private network only, no host port, no disk persistence, non-root
+  - the default user is disabled; least-privilege ACL users per purpose (key prefix and command
+    categories), with separate users for the app and the tests
+  - caches only role-independent, non-sensitive values, read after the permission check
+  - a Redis failure falls back to MySQL instead of failing
 - **Content Security Policy (Phase 7)**: `default-src 'self'`, `script-src 'self'`, `style-src 'self'`
   (no `unsafe-inline` for scripts or styles), `object-src 'none'`, `frame-ancestors 'none'`,
   `base-uri 'self'`, `form-action` only BluePortal and Keycloak; plus a Permissions-Policy
@@ -680,6 +799,7 @@ Trusted Root Certification Authorities → "Caddy Local Authority").
 | **5** | HR ticketing and HR document repository, extended audit logging | ✅ Done |
 | **6** | Jenkins CI/CD (checkout → validation → tests → build → deploy → health check), GitHub polling, Jenkins login via Keycloak | ✅ Done |
 | **7** | Final hardening (Content Security Policy, Permissions-Policy, active-content PDF rejection), full verification, evidence, demo runbook, report and presentation outlines | ✅ Done |
+| **8** | Redis cache (two-tier with MySQL fallback, least-privilege ACL, pipeline support) | ✅ Done |
 
 **Known limitations** (by decision, see [requirements checklist](docs/requirements-checklist.md#4-outstanding-items-not-implemented-by-decision)):
 - no Active Directory (Keycloak only)
@@ -687,6 +807,7 @@ Trusted Root Certification Authorities → "Caddy Local Authority").
 - no document versioning
 - HR staff appear in the assignee list after their first sign-in
 - local development CA and a single Docker host
+- Redis is a single, non-replicated cache instance (by design: its loss costs speed, never data)
 
 ## Data source and licence
 

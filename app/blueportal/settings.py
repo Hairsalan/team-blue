@@ -193,14 +193,46 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # employees data is read-only, so cached statistics and counts stay accurate.
 # "manage.py warm_hr_cache" pre-computes them at container start-up.
 # ---------------------------------------------------------------------------
+# Caching (Phase 8): Redis is the primary cache, the MySQL table bp_cache the
+# durable second tier and outage fallback (see apps/core/caching.py). Only
+# non-sensitive, role-independent data is cached. Redis is reached on the
+# private Docker network with its own least-privilege ACL user; the password
+# comes from .env. Without REDIS_HOST the app works as before (MySQL cache only).
+REDIS_HOST = env("REDIS_HOST", "")
+REDIS_RETRY_SECONDS = int(env("REDIS_RETRY_SECONDS", "30"))
+# Consecutive failures double the pause up to this limit (see apps/core/caching.py).
+REDIS_MAX_RETRY_SECONDS = int(env("REDIS_MAX_RETRY_SECONDS", "300"))
+
+
+def _redis_cache(username, password_var, db, key_prefix):
+    from urllib.parse import quote
+
+    password = env(password_var, "")
+    return {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": f"redis://{quote(username)}:{quote(password)}@{REDIS_HOST}:{env('REDIS_PORT', '6379')}/{db}",
+        "KEY_PREFIX": key_prefix,
+        "TIMEOUT": 3600,
+        # Short timeouts: a missing Redis must cost milliseconds, not seconds.
+        "OPTIONS": {"socket_connect_timeout": 0.5, "socket_timeout": 0.5, "health_check_interval": 30},
+    }
+
+
 CACHES = {
-    "default": {
+    "default": (_redis_cache(env("REDIS_USERNAME", "blueportal"), "REDIS_PASSWORD", 0, "blueportal")
+                if REDIS_HOST else {"BACKEND": "django.core.cache.backends.dummy.DummyCache"}),
+    "fallback": {
         "BACKEND": "django.core.cache.backends.db.DatabaseCache",
         "LOCATION": "bp_cache",
         "OPTIONS": {"MAX_ENTRIES": 5000},
-    }
+    },
 }
+# Time to live of cached HR statistics, reference data and counts. The original
+# employees data never changes, so a long TTL is safe; it bounds memory use.
 HR_STATS_CACHE_SECONDS = int(env("HR_STATS_CACHE_SECONDS", str(24 * 3600)))
+# Ticket status counts change with every request, so they are invalidated on
+# change and additionally expire quickly.
+TICKET_COUNTS_CACHE_SECONDS = int(env("TICKET_COUNTS_CACHE_SECONDS", "300"))
 
 DIRECTORY_PAGE_SIZES = (25, 50, 100)
 
