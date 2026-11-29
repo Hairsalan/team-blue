@@ -87,6 +87,7 @@
             <select id="{{ field.id_for_label }}" name="{{ field.html_name }}">
               {% for value, label in field.field.choices %}<option value="{{ value }}"{% if field.value|stringformat:"s" == value|stringformat:"s" %} selected{% endif %}>{{ label }}</option>{% endfor %}
             </select>
+            {% if field.help_text %}<p class="form-help">{{ field.help_text }}</p>{% endif %}
           </div>
           {% endfor %}
           <button class="btn btn--primary btn--block" type="submit">Save changes</button>

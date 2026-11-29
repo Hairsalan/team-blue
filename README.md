@@ -5,13 +5,18 @@ university enterprise systems project. It is designed as a **modular monolith**:
 one Django application made of clearly separated modules, backed by MySQL, secured
 with Keycloak single sign-on, served over HTTPS by Caddy, and built and deployed by Jenkins.
 
-> **Current status: Phase 6 complete.** **Jenkins** (<https://jenkins.blueportal.localhost>, Keycloak
-> single sign-on) watches the GitHub repository and runs the pipeline **Checkout → Validation →
-> Automated tests → Build → Deploy → Health check** for every new commit on `main`. Builds run on a
-> dedicated Docker agent; failed tests never reach deployment, and a failed deployment is rolled back.
-> Phase 5 brought HR requests and the document repository. 238 automated tests, 60 live
-> sign-in/HTTPS checks, 59 live workflow checks and 38 live Jenkins checks pass. (BluePortal does
-> **not** use Active Directory; the demo users live in Keycloak.)
+> **Current status: Phase 7 complete (final hardening and submission preparation).** BluePortal
+> is a secure HR portal over HTTPS with Keycloak single sign-on, role-based access, HR requests, a
+> document repository and an audit log, built and deployed from GitHub by **Jenkins**
+> (<https://jenkins.blueportal.localhost>). Phase 7 added a strict Content Security Policy and
+> active-content PDF rejection. **246 automated tests, 62 live sign-in/HTTPS checks, 59 live
+> workflow checks and 38 live Jenkins checks pass** ([test results](docs/test-results.md)).
+> (BluePortal does **not** use Active Directory; the demo users live in Keycloak.)
+>
+> **Submission documents**: [test results](docs/test-results.md) ·
+> [demo runbook](docs/demo-runbook.md) · [requirements checklist](docs/requirements-checklist.md) ·
+> [report outline](docs/final-report-outline.md) · [presentation outline](docs/final-presentation-outline.md) ·
+> [screenshots](docs/screenshots)
 
 ---
 
@@ -112,7 +117,9 @@ team-blue/
 ├── .env.example                 ← configuration template (copy to .env)
 ├── caddy/Caddyfile              ← HTTPS reverse proxy configuration
 ├── certs/                       ← (generated, git-ignored) PUBLIC root certificate of the local CA
-├── docs/                        ← architecture.md, database.md
+├── docs/                        ← architecture.md, database.md, test-results.md, demo-runbook.md,
+│                                  requirements-checklist.md, final-report/presentation outlines,
+│                                  screenshots/ and evidence/ (captured test output)
 ├── keycloak/                    ← Keycloak image and version-controlled realm
 ├── jenkins/
 │   ├── controller/              ← Jenkins image: pinned plugins, casc/*.yaml (configuration as code)
@@ -478,8 +485,8 @@ BluePortal's page footer (*build Jenkins #12 (3f2a…)*), so you can see what is
 ## Automated tests
 
 ```powershell
-docker compose run --rm tests              # 238 tests, about 15 seconds
-python .\scripts\sso\verify-sso.py         # 60 live sign-in and HTTPS checks
+docker compose run --rm tests              # 246 tests, about 15 seconds
+python .\scripts\sso\verify-sso.py         # 62 live sign-in and HTTPS checks
 python .\scripts\sso\verify-workflows.py   # 59 live HR-request and document checks
 python .\scripts\jenkins\verify-jenkins.py # 38 live Jenkins checks (needs: docker compose --profile ci up -d)
 ```
@@ -487,6 +494,11 @@ python .\scripts\jenkins\verify-jenkins.py # 38 live Jenkins checks (needs: dock
 Jenkins runs the same automated suite in every pipeline build and publishes it as a JUnit report
 (set `BLUEPORTAL_JUNIT_XML` to get the XML file outside Jenkins too).
 
+- **Phase 7 tests (8)**: the Content-Security-Policy (no `unsafe-inline`, `frame-ancestors 'none'`) and
+  Permissions-Policy on pages, redirects and the sign-in page; every main page for all roles is free
+  of inline scripts, inline styles, event handlers and `javascript:` URLs; PDFs with JavaScript,
+  launch actions or embedded files are refused (also with `#`-escaped names) while ordinary PDFs pass.
+  The live sign-in script checks both headers on the running stack (62 checks).
 - **Phase 6 tests (8)**: the Keycloak client `jenkins` (confidential, PKCE, exact HTTPS redirect and
   logout URLs, placeholder-only secret, no full scope, roles only in `jenkins_roles`, demo role
   assignments: none for `employee.demo`), the JUnit report (every outcome incl. subtests), the realm
@@ -596,6 +608,8 @@ Trusted Root Certification Authorities → "Caddy Local Authority").
 | 403 "You don't have access to this page" | Working as designed for your role. |
 | A request or document "can't be found" (404) | You are not allowed to see it (another employee's request, an HR-only or removed document). Existence is deliberately not revealed. |
 | Upload refused: "Only PDF and DOCX files…" / "not a valid PDF/DOCX" / "macros are not allowed" | The file's real content is checked; save it as a normal PDF or a macro-free DOCX. |
+| Upload refused: "PDF files with scripts, launch actions or attached files…" | The PDF contains active content. Print or export it again as a plain PDF (e.g. *Microsoft Print to PDF*). |
+| A page looks unstyled or a chart is empty after a code change | Check the browser console for a *Content Security Policy* message: templates must not use inline `<script>`, `style=""` or `on…=` handlers (a test enforces this). |
 | Upload refused: "the maximum is 10.0 MB" (or the browser shows *413*) | Larger than `DOCUMENT_MAX_UPLOAD_MB` (Django) or 25 MB (Caddy). Compress the file or raise the limit in `.env` and run `docker compose up -d app`. |
 | Nobody can be chosen in "Assignee" | Only HR users who have signed in at least once appear. Sign in once as `hr.demo`. |
 | `https://jenkins.blueportal.localhost` shows *502 Bad Gateway* | Jenkins is not running (it is in the `ci` profile): `docker compose --profile ci up -d`, wait for `(healthy)` (~2 min). |
@@ -624,6 +638,11 @@ Trusted Root Certification Authorities → "Caddy Local Authority").
 - **OIDC over TLS end to end**: the browser flow and Django's back channel (token, keys, userinfo)
   both use `https://sso.blueportal.localhost`, verified against the local CA, with a single issuer.
   Certificate verification is never disabled. Keycloak requires HTTPS for every request (`sslRequired=all`).
+- **Content Security Policy (Phase 7)**: `default-src 'self'`, `script-src 'self'`, `style-src 'self'`
+  (no `unsafe-inline` for scripts or styles), `object-src 'none'`, `frame-ancestors 'none'`,
+  `base-uri 'self'`, `form-action` only BluePortal and Keycloak; plus a Permissions-Policy
+  switching off camera, microphone, geolocation, payment and USB. Verified in a real browser:
+  0 violations on 30 pages.
 - **No secrets in logs**: Caddy redacts cookies and authorization headers and strips OIDC codes, ID
   tokens and session parameters from logged URLs and redirects; Gunicorn logs paths without query strings.
 - **HR requests and documents (Phase 5)**: every rule enforced in a server-side service layer
@@ -660,7 +679,14 @@ Trusted Root Certification Authorities → "Caddy Local Authority").
 | **4** | HTTPS/TLS via Caddy, secure cookies, proxy hardening, reduced exposure | ✅ Done |
 | **5** | HR ticketing and HR document repository, extended audit logging | ✅ Done |
 | **6** | Jenkins CI/CD (checkout → validation → tests → build → deploy → health check), GitHub polling, Jenkins login via Keycloak | ✅ Done |
-| 7 | Hardening (e.g. Content Security Policy, malware scanning of uploads), documentation, demo script | Next |
+| **7** | Final hardening (Content Security Policy, Permissions-Policy, active-content PDF rejection), full verification, evidence, demo runbook, report and presentation outlines | ✅ Done |
+
+**Known limitations** (by decision, see [requirements checklist](docs/requirements-checklist.md#4-outstanding-items-not-implemented-by-decision)):
+- no Active Directory (Keycloak only)
+- no antivirus scanning of uploads
+- no document versioning
+- HR staff appear in the assignee list after their first sign-in
+- local development CA and a single Docker host
 
 ## Data source and licence
 

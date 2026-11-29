@@ -1,6 +1,18 @@
-/* BluePortal progressive enhancements. Every page works without JavaScript. */
+/* BluePortal progressive enhancements. Every page works without JavaScript
+   (chart bars then stay empty, but every value is also shown as text). */
 (function () {
   "use strict";
+
+  /* ---- Chart sizes ----
+     Bars and meters carry their size as data-fraction / data-share. Setting the
+     CSS variable from script (instead of a style="" attribute) keeps the
+     Content-Security-Policy strict: no inline styles are allowed. */
+  Array.prototype.forEach.call(document.querySelectorAll("[data-fraction]"), function (el) {
+    el.style.setProperty("--fraction", el.getAttribute("data-fraction"));
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-share]"), function (el) {
+    el.style.setProperty("--share", el.getAttribute("data-share"));
+  });
 
   /* ---- Mobile sidebar ---- */
   var toggle = document.querySelector("[data-sidebar-toggle]");

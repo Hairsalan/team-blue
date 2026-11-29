@@ -40,7 +40,7 @@
           </td>
           <td>{% if dept.manager_emp_no %}<a href="{% url 'directory:detail' dept.manager_emp_no %}">{{ dept.manager_name }}</a><div class="person__meta">since {{ dept.manager_since|date:"M Y" }}</div>{% else %}<span class="muted">Vacant</span>{% endif %}</td>
           <td class="num">{{ dept.headcount|intcomma }}</td>
-          <td class="hide-sm"><div class="meter"><span class="meter__track"><span class="meter__fill" style="--fraction: {{ dept.fraction }}"></span></span><span class="meter__value">{{ dept.share|pct }}</span></div></td>
+          <td class="hide-sm"><div class="meter"><span class="meter__track"><span class="meter__fill" data-fraction="{{ dept.fraction }}"></span></span><span class="meter__value">{{ dept.share|pct }}</span></div></td>
           <td class="num hide-sm">{{ dept.all_time|intcomma }}</td>
           <td><a class="btn btn--ghost" href="{% url 'departments:detail' dept.dept_no %}" aria-label="Open {{ dept.name }}">{% icon 'arrow-right' 16 %}</a></td>
         </tr>

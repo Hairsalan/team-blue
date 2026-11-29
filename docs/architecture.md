@@ -333,6 +333,25 @@ same-origin `Origin`/`Referer`.
 | Docker socket | only mounted into `jenkins-agent` | pipeline steps of `blueportal-pipeline` |
 | HR document files (`document_data` volume) | no, and no URL maps to it | only the app container, through the authorized download view |
 
+**Security headers (Phase 7).** `apps.core.middleware.SecurityHeadersMiddleware` adds to every
+response that does not set its own:
+- a **Content-Security-Policy**: `default-src 'self'; script-src 'self'; style-src 'self';
+  img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self';
+  form-action 'self' https://sso.blueportal.localhost; frame-ancestors 'none'`
+- a **Permissions-Policy** (camera, microphone, geolocation, payment and USB off)
+
+Document downloads keep their own stricter `default-src 'none'; sandbox`. No `unsafe-inline` is
+needed:
+- all JavaScript is in static files, and there are no inline event handlers
+- the only former inline styles (chart sizes) are now `data-fraction` / `data-share` attributes
+  that `blueportal.js` turns into CSS variables (script-set styles are allowed by CSP)
+
+`form-action` includes Keycloak because sign-in and sign-out forms end in a redirect there.
+`test_hardening.py` fails if any main page gains an inline script, style or handler. A headless
+browser run over 30 BluePortal and Jenkins pages logged no violation. Django's `SecurityMiddleware`
+and `XFrameOptionsMiddleware` already send HSTS, `nosniff`, `Referrer-Policy: same-origin`, COOP
+`same-origin` and `X-Frame-Options: DENY`.
+
 **Logs.** Caddy's access log redacts `Cookie`, `Set-Cookie` and `Authorization` values (Caddy default)
 and filters OIDC secrets out of logged URLs and redirects: `code`, `id_token_hint`, `session_state`,
 `session_code` query parameters, the `Location` response header and the `Referer` request header.
@@ -380,8 +399,11 @@ No URL maps to the storage directory (no `MEDIA_URL`, not under `STATIC_ROOT`, C
 to Django), so guessing a stored name gives 404. User-supplied file names never touch the file system;
 they are kept only as the download name. Removal is a soft delete (`is_deleted`, `deleted_at`,
 `deleted_by`): the document disappears for everyone and downloads stop, but the file and the audit
-trail remain, and HR can restore it. Not yet included (later hardening): antivirus scanning of uploads
-and file replacement/versioning.
+trail remain, and HR can restore it. Since Phase 7 PDFs are also refused if their dictionaries contain
+`/JavaScript`, `/JS`, `/Launch`, `/EmbeddedFile(s)` or `/RichMedia` (also `#`-escaped). This is a
+heuristic: content inside compressed object streams is not decompressed, so it complements rather
+than replaces an antivirus scan. Not included, by decision: antivirus scanning (ClamAV would need
+~1 GB+ RAM, online signature updates and another service) and file replacement/versioning.
 
 ## 5. CI/CD with Jenkins (Phase 6)
 

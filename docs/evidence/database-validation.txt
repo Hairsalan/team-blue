@@ -1,0 +1,92 @@
+2026-11-29 10:01 UTC
+
+$ docker compose exec mysql bash /opt/blueportal/db/verify-employees.sh
+[blueportal-db] Check 1/3: row counts
+    TABLE              EXPECTED        FOUND  RESULT
+    employees            300024       300024  OK
+    departments               9            9  OK
+    dept_manager             24           24  OK
+    dept_emp             331603       331603  OK
+    titles               443308       443308  OK
+    salaries            2844047      2844047  OK
+[blueportal-db] Check 2/3: official test_db SHA-2 validation (test_employees_sha2.sql, ~1 minute)
+    +----------------------+
+    | INFO                 |
+    +----------------------+
+    | TESTING INSTALLATION |
+    +----------------------+
+    +--------------+------------------+------------------------------------------------------------------+
+    | table_name   | expected_records | expected_crc                                                     |
+    +--------------+------------------+------------------------------------------------------------------+
+    | departments  |                9 | 377c5d727383a32633e2973f8e3411beffe29e2f4cc297c586fa6b24aa7df9ba |
+    | dept_emp     |           331603 | 34548ee9989dd4d5e065168b43249c8d3eb48bfbbfb3f2fc1cf01be6658f6a75 |
+    | dept_manager |               24 | 3a4e69723deec413a7d8a4f5ce55013830303fa617b6380ed2b0fd2d48b1c768 |
+    | employees    |           300024 | 21f5d003842f24853e251d3d5116798bafe257ec3d1bb448b5365b68deaabbf4 |
+    | salaries     |          2844047 | 4e99e691a9ea98fefc0b4fec8ca4e758baeefba2967bd8d6474810a9a5f6e729 |
+    | titles       |           443308 | a9e940ef9ba1029a8f0356fdbe495430bedc59eec5ceb4f71e0cc35ddcbf9980 |
+    +--------------+------------------+------------------------------------------------------------------+
+    +--------------+---------------+------------------------------------------------------------------+
+    | table_name   | found_records | found_crc                                                        |
+    +--------------+---------------+------------------------------------------------------------------+
+    | departments  |             9 | 377c5d727383a32633e2973f8e3411beffe29e2f4cc297c586fa6b24aa7df9ba |
+    | dept_emp     |        331603 | 34548ee9989dd4d5e065168b43249c8d3eb48bfbbfb3f2fc1cf01be6658f6a75 |
+    | dept_manager |            24 | 3a4e69723deec413a7d8a4f5ce55013830303fa617b6380ed2b0fd2d48b1c768 |
+    | employees    |        300024 | 21f5d003842f24853e251d3d5116798bafe257ec3d1bb448b5365b68deaabbf4 |
+    | salaries     |       2844047 | 4e99e691a9ea98fefc0b4fec8ca4e758baeefba2967bd8d6474810a9a5f6e729 |
+    | titles       |        443308 | a9e940ef9ba1029a8f0356fdbe495430bedc59eec5ceb4f71e0cc35ddcbf9980 |
+    +--------------+---------------+------------------------------------------------------------------+
+    +--------------+---------------+-----------+
+    | table_name   | records_match | crc_match |
+    +--------------+---------------+-----------+
+    | departments  | OK            | ok        |
+    | dept_emp     | OK            | ok        |
+    | dept_manager | OK            | ok        |
+    | employees    | OK            | ok        |
+    | salaries     | OK            | ok        |
+    | titles       | OK            | ok        |
+    +--------------+---------------+-----------+
+    +---------+--------+
+    | summary | result |
+    +---------+--------+
+    | CRC     | OK     |
+    | count   | OK     |
+    +---------+--------+
+[blueportal-db] SHA-2 validation: CRC OK, count OK
+[blueportal-db] Check 3/3: schema contains exactly the original tables and views
+[blueportal-db] Schema objects: OK (6 tables, 2 views, nothing extra)
+[blueportal-db] RESULT: PASS - employees database is complete and matches the published checksums.
+
+$ docker compose exec mysql bash /opt/blueportal/db/verify-app-database.sh
+[blueportal-db] Testing permissions of 'blueportal_app'...
+    PASS  read employees.departments
+    PASS  read view employees.current_dept_emp
+    PASS  INSERT into employees (no-op probe)
+    PASS  UPDATE employees (no-op probe)
+    PASS  DELETE from employees (no-op probe)
+    PASS  DROP table in employees (non-existent table probe)
+    PASS  CREATE table in employees
+    PASS  create/insert/select/drop in blueportal
+    PASS  read mysql.user (server accounts)
+[blueportal-db] RESULT: PASS - 'blueportal_app' is read-only on 'employees' and owns 'blueportal'.
+
+$ docker compose exec mysql bash /opt/blueportal/db/verify-test-database-user.sh
+[blueportal-db] Testing isolation of 'blueportal_test'...
+    PASS  read employees.departments
+    PASS  DELETE from employees (no-op probe)
+    PASS  DROP table in employees (non-existent table probe)
+    PASS  list tables in blueportal
+    PASS  read mysql.user (server accounts)
+    PASS  create/use/drop a table in test_blueportal
+[blueportal-db] RESULT: PASS - 'blueportal_test' can only use throw-away test databases.
+
+$ docker compose exec mysql bash /opt/blueportal/db/verify-keycloak-database-user.sh
+[blueportal-db] Testing isolation of 'keycloak'...
+    PASS  read employees.salaries
+    PASS  DELETE from employees (no-op probe)
+    PASS  list tables in blueportal
+    PASS  read mysql.user (server accounts)
+    PASS  use own keycloak database
+[blueportal-db] RESULT: PASS - 'keycloak' can only use the keycloak database.
+
+$ git -C ../test_db status --porcelain   (changed files in the original test_db clone)
+0 changed files

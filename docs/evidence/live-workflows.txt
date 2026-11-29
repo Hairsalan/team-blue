@@ -1,0 +1,68 @@
+2026-11-29 10:00 UTC
+$ python .\scripts\sso\verify-workflows.py
+[HR requests]
+  PASS  unauthenticated request is sent to the BluePortal sign-in page
+  PASS  redirected to the Keycloak login form (https)
+  PASS  authorization request uses PKCE (S256) and an https callback
+  PASS  Keycloak login form posts over https
+  PASS  employee.demo signed in
+  PASS  employee submitted a request and landed on it
+  PASS  employee's list shows the request
+  PASS  employee cannot open ticket management (403)
+  PASS  employee cannot change status/assignment (403)
+  PASS  unauthenticated request is sent to the BluePortal sign-in page
+  PASS  redirected to the Keycloak login form (https)
+  PASS  authorization request uses PKCE (S256) and an https callback
+  PASS  Keycloak login form posts over https
+  PASS  hr.demo signed in
+  PASS  HR sees the request in ticket management
+  PASS  HR can open it and assign to HR staff
+  PASS  HR sees status, assignment, reply and internal note
+  PASS  employee sees HR's reply and the new status
+  PASS  employee does NOT see the internal note
+  PASS  HR sees the employee's follow-up and the full history
+  PASS  HR resolved the request
+
+[Documents]
+  PASS  HR uploaded a general PDF
+  PASS  HR uploaded an HR-only DOCX
+  PASS  an .exe upload is rejected
+  PASS  employee sees the general document only
+  PASS  employee downloads the general PDF through Django (bytes intact, attachment)
+  PASS  employee cannot open or download the HR-only document
+  PASS  HR can download the HR-only document
+  PASS  unauthenticated request is sent to the BluePortal sign-in page
+  PASS  redirected to the Keycloak login form (https)
+  PASS  authorization request uses PKCE (S256) and an https callback
+  PASS  Keycloak login form posts over https
+  PASS  admin.demo signed in
+  PASS  admin (no HR role) is refused tickets and documents
+  PASS  removed documents can no longer be downloaded
+  PASS  removed documents are listed for restore
+
+[Audit log, seen by the administrator]
+  PASS  audit has ticket.create
+  PASS  audit has ticket.assign
+  PASS  audit has ticket.status_change
+  PASS  audit has ticket.hr_response
+  PASS  audit has ticket.internal_note
+  PASS  audit has ticket.employee_comment
+  PASS  audit never contains the internal note text
+  PASS  audit has document.upload
+  PASS  audit has document.download
+  PASS  audit has document.delete
+  PASS  audit has the refused upload and the refused HR-only download
+  PASS  employee.demo: sign-out form carries a CSRF token
+  PASS  employee.demo: sign-out returns to the signed-out page via Keycloak
+  PASS  employee.demo: BluePortal session is gone
+  PASS  employee.demo: Keycloak SSO session is gone (login form shown again)
+  PASS  hr.demo: sign-out form carries a CSRF token
+  PASS  hr.demo: sign-out returns to the signed-out page via Keycloak
+  PASS  hr.demo: BluePortal session is gone
+  PASS  hr.demo: Keycloak SSO session is gone (login form shown again)
+  PASS  admin.demo: sign-out form carries a CSRF token
+  PASS  admin.demo: sign-out returns to the signed-out page via Keycloak
+  PASS  admin.demo: BluePortal session is gone
+  PASS  admin.demo: Keycloak SSO session is gone (login form shown again)
+
+RESULT: 59/59 checks passed
