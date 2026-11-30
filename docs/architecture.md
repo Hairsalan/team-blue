@@ -25,6 +25,8 @@ Why a modular monolith and not microservices:
                         │        │      └───────────────────────────► keycloak:8080  Keycloak (OIDC IdP)  │
                         │        │  network aliases: the two public       │   ▲      back channel: https://sso…
                         │        │  names resolve to Caddy in-network     │   └──── via Caddy, CA-verified │
+                        │        │                                        ├──► redis:6379  Redis (cache)   │
+                        │        │                                        │    fallback: MySQL bp_cache    │
                         │        │                                        ▼                                │
                         │        │                       MySQL 8.4: employees (read-only) · blueportal · keycloak
   https://jenkins.blueportal.localhost ─► Caddy ──► jenkins:8080  Jenkins controller ──OIDC via Caddy──► Keycloak
@@ -41,7 +43,7 @@ Why a modular monolith and not microservices:
 | MySQL 8.4 | `employees` sample data (read-only to app), `blueportal` app data, `keycloak` identity data | 1 ✅ / 3 ✅ |
 | Django 5.2 app (`app` service) | All business features, RBAC enforcement, audit logging | 2 ✅ / 3 ✅ |
 | Test runner (`tests` service) | Runs the automated suite against isolated test databases | 2 ✅ |
-| Keycloak 26.8.2 (`keycloak` service) | Sign-in (OpenID Connect), user accounts, realm roles, employee-number attribute; local demonstration users (no Active Directory) | 3 ✅ |
+| Keycloak 26.8.2 (`keycloak` service) | Sign-in (OpenID Connect), user accounts, realm roles, employee-number attribute; local demonstration users (no Active Directory); role-based MFA with TOTP and recovery codes (Phase 9) | 3 ✅ / 9 ✅ |
 | Caddy 2.11.9 (`caddy` service) | The only browser-facing service: TLS termination with certificates from its local CA, HTTP→HTTPS redirect, reverse proxy to Django and Keycloak | 4 ✅ |
 | `caddy-ca-export` (one-shot) | Copies only the **public** root certificate of the local CA to `./certs` (Windows trust, live checks) and to the `ca_certs` volume (app, Jenkins) | 4 ✅ / 6 ✅ |
 | Jenkins 2.580.3 LTS (`jenkins` service, profile `ci`) | CI/CD controller: web UI, Keycloak SSO, job `blueportal-pipeline`, build history and test reports. 0 executors, no Docker access | 6 ✅ |
@@ -234,6 +236,32 @@ Django side (`apps.accounts.backends.BluePortalOIDCBackend`, extending mozilla-d
 - **Sessions**: database-backed, HttpOnly, SameSite=Lax, 1-hour sliding inactivity timeout, end at
   browser close; the key is rotated at sign-in. A data-free marker cookie lets the sign-in page say
   "your session has ended".
+
+### 4.1a Multi-factor authentication (Phase 9)
+
+MFA is enforced **inside Keycloak**, before any application receives a token, so BluePortal and
+Jenkins needed no code change. The full description, enrolment and recovery procedures are in
+[authentication.md](authentication.md).
+
+```
+ User ─► Keycloak password ─► conditional MFA check ─────────────► OTP verification ─► BluePortal / Jenkins
+                              (realm role mfa-required?            (authenticator code,   (OIDC code flow
+                               composite of hr and admin)            or "Try Another Way"   as before; RBAC
+                                │ no ─► straight on                  → recovery code;       unchanged)
+                                │ yes, not enrolled ─► forced setup: QR code + code, then recovery codes
+```
+
+| Aspect | Design |
+|---|---|
+| Policy | realm role `mfa-required`, composite part of `hr` and `admin`, never of `employee`, never assigned directly |
+| Browser flow | `blueportal-browser`: cookie, or password, then a role-conditional sub-flow. Enrolled users: OTP **or** recovery code (alternatives). Not enrolled: OTP and recovery codes **required**, which forces their setup (Keycloak only forces setup for required steps). Others: OTP only if they set it up themselves |
+| Password grant | `blueportal-direct-grant`: same rule, so the realm's `admin-cli` password grant cannot bypass MFA |
+| Credentials | TOTP (HmacSHA1, 6 digits, 30 s, single use) and 12 single-use recovery codes, stored by Keycloak only |
+| SSO | one sign-in (with one code) covers BluePortal and Jenkins in the same browser session |
+| Exempt | master realm (`kcadmin`), Jenkins break-glass account (local to Jenkins) |
+| Provisioning | `scripts/keycloak/setup-mfa.sh`: idempotent update of the running realm (role, composites, flows, required actions), `--status`, `--disable` (rollback without resetting anything); the realm import file contains the role for fresh installations |
+| BluePortal | the token's role claim now also contains `mfa-required`; `portal_roles()` ignores it, so groups and permissions are unchanged (tests) |
+| Verification | `scripts/sso/verify-mfa.py`, 44 live checks with temporary users in fresh sessions |
 
 ### 4.2 Authorisation: RBAC enforced in the backend (implemented in Phase 3)
 

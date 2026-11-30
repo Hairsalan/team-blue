@@ -5,6 +5,38 @@ Docker Desktop, engine 29.7.2) against the running stack. Every number below com
 output in [`docs/evidence/`](evidence) and the screenshots in [`docs/screenshots/`](screenshots).
 The run date is in each evidence file's first line.
 
+## Latest run: Phase 9 (multi-factor authentication)
+
+Same machine and stack, after Phase 8 (Redis) and Phase 9 (MFA). The tables in sections 1–6
+below are the Phase 7 baseline and are kept unchanged.
+
+| Suite | Command | Result | Evidence |
+|---|---|---|---|
+| Automated test suite | `docker compose run --rm tests` | **267 / 267 passed** (246 + 17 Redis + 4 MFA) | [automated-tests-phase9.txt](evidence/automated-tests-phase9.txt) |
+| Live MFA checks (temporary users, fresh sessions) | `python scripts\sso\verify-mfa.py` | **44 / 44 passed** | [live-mfa.txt](evidence/live-mfa.txt) |
+| Live sign-in and HTTPS (incl. 3 MFA checks) | `python scripts\sso\verify-sso.py --temporary-demo-enrolment` | **65 / 65 passed** | [live-sso-https-phase9.txt](evidence/live-sso-https-phase9.txt) |
+| Live HR-request and document workflows | `python scripts\sso\verify-workflows.py --temporary-demo-enrolment` | **59 / 59 passed** | [live-workflows-phase9.txt](evidence/live-workflows-phase9.txt) |
+| Live Jenkins checks (SSO with MFA, break-glass) | `python scripts\jenkins\verify-jenkins.py --temporary-demo-enrolment` | **38 / 38 passed** | [live-jenkins-phase9.txt](evidence/live-jenkins-phase9.txt) |
+| Redis connectivity and fallback | Redis stopped and started during a session | `cache --check` OK; every page 200 while stopped; reachable again | [redis-fallback-phase9.txt](evidence/redis-fallback-phase9.txt) |
+| Original `employees` database and account isolation | `verify-*.sh` | **PASS** (CRC OK, counts OK; 3/3 isolation); `test_db` 0 changed files | [database-validation-phase9.txt](evidence/database-validation-phase9.txt) |
+| MFA rollback | `setup-mfa.sh --disable`, then `setup-mfa.sh` | disabled: `hr.demo` (not enrolled) signs in with password only; re-enabled: setup forced again; credentials untouched | run during Phase 9 |
+
+**How the demo accounts were tested.**
+- `--temporary-demo-enrolment` enrolled `hr.demo` and `admin.demo` with secrets held only in the
+  scripts' memory, and deleted exactly those credentials at exit. Afterwards both accounts had only
+  their password again, checked through the Keycloak admin API.
+- The real enrolment with a phone is left to the account owners (README *Enrolling the demo accounts*).
+- No OTP secret or recovery code appears in any evidence file or log.
+
+**MFA behaviour verified live** (details in [authentication.md](authentication.md#9-what-verify-mfapy-checks-44)):
+- forced enrolment that cannot be skipped; wrong codes refused, valid codes accepted
+- recovery codes single-use, and regeneration invalidates old codes
+- role changes: employee → HR requires MFA; admin + HR keeps MFA
+- the password grant cannot bypass MFA
+- one SSO session for BluePortal and Jenkins without a second prompt
+- permissions unchanged
+- `kcadmin` (master realm) and the Jenkins break-glass account unaffected
+
 ## 1. Summary
 
 | Suite | Command | Result | Evidence |

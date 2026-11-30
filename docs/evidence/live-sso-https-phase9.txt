@@ -1,0 +1,83 @@
+2026-11-29 23:33 UTC
+$ python scripts/sso/verify-sso.py --temporary-demo-enrolment
+BluePortal https://blueportal.localhost  |  Keycloak https://sso.blueportal.localhost  |  CA blueportal-local-ca.crt
+
+[transport security]
+  PASS  blueportal.localhost: certificate verified against the local CA (TLSv1.3, issuer 'Caddy Local Authority - ECC Intermediate')
+  PASS  http://blueportal.localhost redirects to https
+  PASS  sso.blueportal.localhost: certificate verified against the local CA (TLSv1.3, issuer 'Caddy Local Authority - ECC Intermediate')
+  PASS  http://sso.blueportal.localhost redirects to https
+  INFO  the local CA is trusted by this Windows user (browsers will show a padlock)
+  PASS  BluePortal sends HSTS
+  PASS  BluePortal sends a strict Content-Security-Policy (scripts/styles only from itself, no 'unsafe-inline')
+  PASS  BluePortal sends a Permissions-Policy (camera, microphone, geolocation off)
+  PASS  Keycloak issuer is the public HTTPS URL
+  PASS  every advertised OIDC endpoint is https
+  PASS  Django port 8000 is not reachable from the host (only via Caddy)
+  PASS  Keycloak port 8080 is not reachable from the host (only via Caddy)
+  PASS  MySQL port 3306 is not reachable from the host (only via Caddy)
+
+[wrong password]
+  PASS  unauthenticated request is sent to the BluePortal sign-in page
+  PASS  redirected to the Keycloak login form (https)
+  PASS  authorization request uses PKCE (S256) and an https callback
+  PASS  Keycloak login form posts over https
+  PASS  wrong password is refused by Keycloak
+  PASS  no BluePortal session was created
+
+[employee.demo - Georgi Facello #10001, role: employee]
+  PASS  unauthenticated request is sent to the BluePortal sign-in page
+  PASS  redirected to the Keycloak login form (https)
+  PASS  authorization request uses PKCE (S256) and an https callback
+  PASS  Keycloak login form posts over https
+  PASS  signed in and returned to the requested page
+  PASS  employee: password only, no second factor asked (Phase 9)
+  PASS  top bar shows the signed-in employee and role
+  PASS  employee.demo: session cookie is __Host-, Secure and HttpOnly
+  PASS  employee.demo: every BluePortal cookie is Secure
+  PASS  employee.demo: every Keycloak cookie is Secure
+  PASS  employee.demo: no cookie would be sent over plain http
+  PASS  home page is the employee's own profile
+  PASS  sees OWN salary history (88,958)
+  PASS  cannot see another employee's salary
+  PASS  cannot open administration (403)
+  PASS  cannot open the audit log (403)
+  PASS  employee.demo: sign-out form carries a CSRF token
+  PASS  employee.demo: sign-out returns to the signed-out page via Keycloak
+  PASS  employee.demo: BluePortal session is gone
+  PASS  employee.demo: Keycloak SSO session is gone (login form shown again)
+
+[hr.demo - Karsten Sigstam #110228, roles: employee + hr]
+  PASS  unauthenticated request is sent to the BluePortal sign-in page
+  PASS  redirected to the Keycloak login form (https)
+  PASS  authorization request uses PKCE (S256) and an https callback
+  PASS  Keycloak login form posts over https
+  PASS  signed in to the HR dashboard
+  PASS  HR: a second factor was required after the password (Phase 9)
+  PASS  sees ANOTHER employee's salary history (Georgi: 88,958)
+  PASS  sees date of birth and gender
+  PASS  cannot open administration (403)
+  PASS  hr.demo: sign-out form carries a CSRF token
+  PASS  hr.demo: sign-out returns to the signed-out page via Keycloak
+  PASS  hr.demo: BluePortal session is gone
+  PASS  hr.demo: Keycloak SSO session is gone (login form shown again)
+
+[admin.demo - Lucien Rosenbaum #10046, role: admin]
+  PASS  unauthenticated request is sent to the BluePortal sign-in page
+  PASS  redirected to the Keycloak login form (https)
+  PASS  authorization request uses PKCE (S256) and an https callback
+  PASS  Keycloak login form posts over https
+  PASS  signed in to administration
+  PASS  administrator: a second factor was required after the password (Phase 9)
+  PASS  audit log shows the other demo sign-ins
+  PASS  CANNOT see salary history without the HR role
+  PASS  cannot see salary even on own record (no employee role)
+  PASS  can see the HR dashboard (aggregate statistics only)
+  PASS  admin.demo: sign-out form carries a CSRF token
+  PASS  admin.demo: sign-out returns to the signed-out page via Keycloak
+  PASS  admin.demo: BluePortal session is gone
+  PASS  admin.demo: Keycloak SSO session is gone (login form shown again)
+
+RESULT: 65/65 checks passed
+
+  INFO  temporary MFA enrolment removed again for admin.demo, hr.demo (they set up their own authenticator at the next sign-in)

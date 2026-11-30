@@ -1,0 +1,11 @@
+2026-11-29 23:35 UTC
+$ docker compose exec mysql bash /opt/blueportal/db/verify-employees.sh
+[blueportal-db] SHA-2 validation: CRC OK, count OK
+[blueportal-db] RESULT: PASS - employees database is complete and matches the published checksums.
+$ docker compose exec mysql bash /opt/blueportal/db/verify-app-database.sh
+[blueportal-db] RESULT: PASS - 'blueportal_app' is read-only on 'employees' and owns 'blueportal'.
+$ docker compose exec mysql bash /opt/blueportal/db/verify-test-database-user.sh
+[blueportal-db] RESULT: PASS - 'blueportal_test' can only use throw-away test databases.
+$ docker compose exec mysql bash /opt/blueportal/db/verify-keycloak-database-user.sh
+[blueportal-db] RESULT: PASS - 'keycloak' can only use the keycloak database.
+test_db changed files: 0

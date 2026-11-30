@@ -134,6 +134,26 @@ class SignInTests(HRTestCase):
         self.assertEqual(group_names(user), {GROUP_NAMES["employee"]})
         self.assertFalse(user.is_staff or user.is_superuser)
 
+    def test_mfa_required_role_in_the_claim_changes_no_permission(self):
+        # Phase 9: Keycloak expands the composite roles, so HR and admin tokens
+        # also carry "mfa-required". BluePortal ignores it: same groups, same access.
+        self.flow.sign_in(claims_for("hr.demo", ["employee", "hr", "mfa-required"], 10002))
+        user = User.objects.get(username="hr.demo")
+        self.assertEqual(group_names(user), {GROUP_NAMES["employee"], GROUP_NAMES["hr"]})
+        self.assertTrue(user.has_perm("hr.view_salary_history"))
+        self.assertEqual(self.client.get("/administration/").status_code, 403)
+        self.client.post(reverse("accounts:logout"))
+        OIDCFlow(self.client).sign_in(claims_for("admin.demo", ["admin", "mfa-required"], 10003))
+        admin = User.objects.get(username="admin.demo")
+        self.assertEqual(group_names(admin), {GROUP_NAMES["admin"]})
+        self.assertFalse(admin.has_perm("hr.view_salary_history"))
+        self.assertFalse(admin.is_staff or admin.is_superuser)
+
+    def test_mfa_required_alone_grants_no_access(self):
+        self.flow.sign_in(claims_for("someone", ["mfa-required"], None))
+        self.assertFalse(User.objects.filter(username="someone", groups__isnull=False).exists())
+        self.assertNotEqual(self.client.get("/employees/").status_code, 200)
+
     def test_roles_are_resynchronised_at_every_sign_in(self):
         self.flow.sign_in(claims_for("hr.demo", ["employee", "hr"], 10002))
         self.client.post(reverse("accounts:logout"))

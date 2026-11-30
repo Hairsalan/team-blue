@@ -5,13 +5,14 @@ university enterprise systems project. It is designed as a **modular monolith**:
 one Django application made of clearly separated modules, backed by MySQL, secured
 with Keycloak single sign-on, served over HTTPS by Caddy, and built and deployed by Jenkins.
 
-> **Current status: Phase 8 complete (Redis cache).** BluePortal
+> **Current status: Phase 9 complete (multi-factor authentication).** BluePortal
 > is a secure HR portal over HTTPS with Keycloak single sign-on, role-based access, HR requests, a
 > document repository and an audit log, built and deployed from GitHub by **Jenkins**
-> (<https://jenkins.blueportal.localhost>). Phase 8 added **Redis** as the primary cache for
-> non-sensitive statistics: the HR dashboard answers in ~0.2 s instead of ~8.5 s, with the MySQL
-> cache as fallback when Redis is down. **263 automated tests, 62 live sign-in/HTTPS checks, 59 live
-> workflow checks and 38 live Jenkins checks pass** (Phase 7 evidence: [test results](docs/test-results.md)).
+> (<https://jenkins.blueportal.localhost>), with a **Redis** cache (Phase 8). Phase 9 made Keycloak
+> require an **authenticator app (TOTP)**, or a single-use **recovery code**, for every HR and
+> administrator sign-in; employees keep password-only sign-in ([authentication](docs/authentication.md)).
+> **267 automated tests, 65 live sign-in/HTTPS checks, 44 live MFA checks, 59 live workflow checks
+> and 38 live Jenkins checks pass** ([test results](docs/test-results.md)).
 > (BluePortal does **not** use Active Directory; the demo users live in Keycloak.)
 >
 > **Submission documents**: [test results](docs/test-results.md) ·
@@ -31,20 +32,21 @@ with Keycloak single sign-on, served over HTTPS by Caddy, and built and deployed
 6. [First-time setup (Windows / PowerShell)](#first-time-setup-windows--powershell)
 7. [Trusting the local HTTPS certificate (Windows)](#trusting-the-local-https-certificate-windows)
 8. [Signing in: demo accounts](#signing-in-demo-accounts)
-9. [Roles and permissions](#roles-and-permissions)
-10. [HR requests and documents](#hr-requests-and-documents)
-11. [URLs](#urls)
-12. [Keycloak administration](#keycloak-administration)
-13. [Redis cache](#redis-cache)
-14. [Jenkins CI/CD](#jenkins-cicd)
-15. [Everyday commands](#everyday-commands)
-16. [Automated tests](#automated-tests)
-17. [Upgrading an existing installation](#upgrading-an-existing-installation)
-18. [Resetting (destructive)](#resetting-destructive)
-19. [Troubleshooting](#troubleshooting)
-20. [Security notes](#security-notes)
-21. [Roadmap](#roadmap)
-22. [Data source and licence](#data-source-and-licence)
+9. [Multi-factor authentication (MFA)](#multi-factor-authentication-mfa)
+10. [Roles and permissions](#roles-and-permissions)
+11. [HR requests and documents](#hr-requests-and-documents)
+12. [URLs](#urls)
+13. [Keycloak administration](#keycloak-administration)
+14. [Redis cache](#redis-cache)
+15. [Jenkins CI/CD](#jenkins-cicd)
+16. [Everyday commands](#everyday-commands)
+17. [Automated tests](#automated-tests)
+18. [Upgrading an existing installation](#upgrading-an-existing-installation)
+19. [Resetting (destructive)](#resetting-destructive)
+20. [Troubleshooting](#troubleshooting)
+21. [Security notes](#security-notes)
+22. [Roadmap](#roadmap)
+23. [Data source and licence](#data-source-and-licence)
 
 ---
 
@@ -98,7 +100,9 @@ extensions in [docs/architecture.md](docs/architecture.md#future-extensions)).
           network         ▼                  ▼                       ▼
                    BluePortal (Django) ─►  Keycloak  ◄─OIDC (HTTPS)─ Jenkins controller (0 executors,
                           │   OIDC via Caddy (HTTPS)                 │  no Docker access)
-                          ▼                                          │ WebSocket
+                          ├─► Redis (cache, private; on outage:      │ WebSocket
+                          │   MySQL cache table)                     │
+                          ▼                                          │
                    MySQL 8.4: employees (READ-ONLY) ·                ▼
                    blueportal · keycloak (not published)       Jenkins agent ── Docker socket ──► builds,
                                                                (blueportal-pipeline only)    tests, deploys "app"
@@ -222,11 +226,13 @@ Restart the browser afterwards.
 
 Sign-in happens on Keycloak's page (<https://sso.blueportal.localhost>); BluePortal never sees passwords.
 
-| Username | Person in the employees database | Roles | What it demonstrates |
-|---|---|---|---|
-| `employee.demo` | Georgi Facello, #10001, Senior Engineer, Development | Employee | Own salary only; directory; no administration |
-| `hr.demo` | Karsten Sigstam, #110228, Manager, Human Resources | Employee + HR | All salaries and personal details; HR dashboard |
-| `admin.demo` | Lucien Rosenbaum, #10046, Senior Staff, Research | Administrator | Administration and audit log; **no** salary access |
+| Username | Person in the employees database | Roles | Sign-in | What it demonstrates |
+|---|---|---|---|---|
+| `employee.demo` | Georgi Facello, #10001, Senior Engineer, Development | Employee | password | Own salary only; directory; no administration |
+| `hr.demo` | Karsten Sigstam, #110228, Manager, Human Resources | Employee + HR | password **+ authenticator code** | All salaries and personal details; HR dashboard |
+| `admin.demo` | Lucien Rosenbaum, #10046, Senior Staff, Research | Administrator | password **+ authenticator code** | Administration and audit log; **no** salary access |
+
+`hr.demo` and `admin.demo` must set up an authenticator app at their **first** sign-in (next section).
 
 **Passwords** are random values in your private `.env`:
 
@@ -242,6 +248,54 @@ username and password on the Keycloak page; you return to the page you asked for
 **Sign out:** click **Sign out** (top right): this ends both the BluePortal and the Keycloak session.
 **Sessions** end after 1 hour of inactivity or when the browser closes; every 5 minutes BluePortal
 silently re-checks the Keycloak session and roles.
+
+## Multi-factor authentication (MFA)
+
+Keycloak asks for a **second factor** after the password for everyone with the HR or administrator
+role. That is a 6-digit code from an authenticator app (TOTP) or, if the phone is not at hand, a
+single-use recovery code. Employees sign in with a password only. Details, diagrams and procedures:
+[docs/authentication.md](docs/authentication.md).
+
+| | Employee | HR | Administrator (also with HR) |
+|---|---|---|---|
+| Password | ✅ | ✅ | ✅ |
+| Authenticator code (TOTP) | – (only if set up voluntarily) | **required** | **required** |
+| Recovery codes (single use) | – | 12, generated at enrolment | 12, generated at enrolment |
+
+The policy is the Keycloak realm role **`mfa-required`**, part of `hr` and `admin` (never `employee`):
+- An employee who is given HR must set up MFA at the next sign-in.
+- The same Keycloak session covers BluePortal **and** Jenkins: one code per sign-in, not per
+  application.
+- Not affected: Keycloak's own administrator (`kcadmin`, master realm) and the Jenkins break-glass
+  account.
+
+### Enrolling the demo accounts (once, with your phone)
+
+1. Install an authenticator app (Google Authenticator, Microsoft Authenticator, FreeOTP, or the one
+   in your password manager). The phone's clock must be correct.
+2. Open <https://blueportal.localhost> → **Sign in with BluePortal SSO** → `hr.demo` and its
+   password (`Select-String -Path .env -Pattern '^BLUEPORTAL_DEMO_HR'`).
+3. **Mobile Authenticator Setup**: scan the QR code. If you can't scan, use **Unable to scan?** and
+   type the key into the app (time-based, 6 digits, 30 s, SHA1).
+4. Enter the 6-digit code from the app, optionally a **Device Name**, then **Submit**.
+5. **Recovery Authentication Codes**: 12 codes, shown **once**. Use **Download**, **Print** or
+   **Copy**, store them like a password (password manager or paper), never in the repository or a
+   screenshot. Tick **I have saved these codes somewhere safe** → **Complete setup**.
+6. You are in. Repeat with `admin.demo` in a separate InPrivate window.
+
+From then on, every new sign-in asks for the password and the current code. With no phone, use
+**Try Another Way** → **Recovery Authentication Code**.
+
+**Lost phone or codes, new codes, rollback:** [docs/authentication.md](docs/authentication.md)
+sections 5–7. In short, an administrator deletes the user's OTP and recovery-code credentials in
+the Keycloak admin console (*Users* → user → *Credentials*) and the user enrols again. The password,
+roles and employee mapping are unchanged.
+
+```powershell
+docker compose exec keycloak bash /opt/blueportal/keycloak-scripts/setup-mfa.sh --status   # who has enrolled
+docker compose exec keycloak bash /opt/blueportal/keycloak-scripts/setup-mfa.sh --disable  # rollback
+docker compose exec keycloak bash /opt/blueportal/keycloak-scripts/setup-mfa.sh            # enable / repair
+```
 
 ## Roles and permissions
 
@@ -570,8 +624,9 @@ BluePortal's page footer (*build Jenkins #12 (3f2a…)*), so you can see what is
 ## Automated tests
 
 ```powershell
-docker compose run --rm tests              # 263 tests, about 20 seconds (needs Redis running)
-python .\scripts\sso\verify-sso.py         # 62 live sign-in and HTTPS checks
+docker compose run --rm tests              # 267 tests, about 25 seconds (needs Redis running)
+python .\scripts\sso\verify-mfa.py         # 44 live MFA checks (temporary test users)
+python .\scripts\sso\verify-sso.py         # 65 live sign-in and HTTPS checks
 python .\scripts\sso\verify-workflows.py   # 59 live HR-request and document checks
 python .\scripts\jenkins\verify-jenkins.py # 38 live Jenkins checks (needs: docker compose --profile ci up -d)
 ```
@@ -579,6 +634,19 @@ python .\scripts\jenkins\verify-jenkins.py # 38 live Jenkins checks (needs: dock
 Jenkins runs the same automated suite in every pipeline build and publishes it as a JUnit report
 (set `BLUEPORTAL_JUNIT_XML` to get the XML file outside Jenkins too).
 
+- **Live scripts and MFA (Phase 9)**:
+  - `hr.demo` and `admin.demo` need a second factor, so in a terminal the scripts ask for the
+    current code (hidden input, never stored).
+  - Before those accounts are enrolled, `--temporary-demo-enrolment` lets the scripts enrol them
+    in memory for the run and delete exactly those credentials again at exit.
+  - `verify-mfa.py` uses its own temporary users and needs neither.
+- **Phase 9 tests (4 automated + 44 live)**:
+  - automated: the `mfa-required` role in the token changes no BluePortal permission, and alone
+    grants none; the realm file has the role in `hr`/`admin` only, never assigned directly
+  - live, `verify-mfa.py` with temporary users in fresh sessions: forced enrolment that cannot be
+    skipped, wrong codes refused, valid codes accepted, recovery codes single-use and
+    regeneration, role changes, the password-grant path, SSO between BluePortal and Jenkins
+    without a second prompt, permissions unchanged, demo accounts, Jenkins break-glass
 - **Phase 8 tests (17)**: run against the real Redis as the restricted `blueportal_test` user:
   - connectivity and ACL (the test user cannot read app keys)
   - miss then hit with TTL, cached `None`, TTL expiry
@@ -634,6 +702,16 @@ Jenkins runs the same automated suite in every pipeline build and publishes it a
 Tests never touch real data (separate MySQL user without access to `employees` or `blueportal`).
 
 ## Upgrading an existing installation
+
+**From Phase 8 to Phase 9 (MFA)**, in PowerShell (also on a fresh installation, once):
+
+```powershell
+docker compose exec keycloak bash /opt/blueportal/keycloak-scripts/setup-mfa.sh
+```
+
+It updates the **running** realm without touching users, passwords, clients or credentials:
+role `mfa-required` in `hr`/`admin`, the MFA flows, and the enrolment actions. A fresh realm import
+already contains the role. Then enrol `hr.demo` and `admin.demo` (above).
 
 **From Phase 7 to Phase 8 (Redis)**, in PowerShell:
 
@@ -720,6 +798,9 @@ Trusted Root Certification Authorities → "Caddy Local Authority").
 | Upload refused: "PDF files with scripts, launch actions or attached files…" | The PDF contains active content. Print or export it again as a plain PDF (e.g. *Microsoft Print to PDF*). |
 | A page looks unstyled or a chart is empty after a code change | Check the browser console for a *Content Security Policy* message: templates must not use inline `<script>`, `style=""` or `on…=` handlers (a test enforces this). |
 | Upload refused: "the maximum is 10.0 MB" (or the browser shows *413*) | Larger than `DOCUMENT_MAX_UPLOAD_MB` (Django) or 25 MB (Caddy). Compress the file or raise the limit in `.env` and run `docker compose up -d app`. |
+| "Invalid authenticator code" although the code is current | Check the phone's clock (automatic time). Each code works only once: wait for the next one. After 5 wrong attempts the account is locked for a while (see authentication.md §6). |
+| HR/admin sign-in goes straight in without a code | MFA is not enabled on this Keycloak: run `setup-mfa.sh` (above) and check `setup-mfa.sh --status`. |
+| A live check script stops with "needs a one-time code" | `hr.demo`/`admin.demo` are enrolled: run the script in a terminal (it asks for the code), or use `verify-mfa.py`, which needs no demo-account codes. |
 | `docker compose up` says `REDIS_PASSWORD` must be set | Run `scripts\new-env.ps1` once (adds the Phase 8 settings), then retry. |
 | `manage.py cache` says Redis is NOT reachable | `docker compose ps redis`; `docker compose up -d redis`; `docker compose logs redis`. BluePortal keeps working on the MySQL cache meanwhile. |
 | The dashboard is slow (several seconds) once | The cache was empty (first start, after `cache --clear`) or Redis just went down; later requests are fast again. `cache --refresh` pre-computes everything. |
@@ -751,6 +832,13 @@ Trusted Root Certification Authorities → "Caddy Local Authority").
 - **OIDC over TLS end to end**: the browser flow and Django's back channel (token, keys, userinfo)
   both use `https://sso.blueportal.localhost`, verified against the local CA, with a single issuer.
   Certificate verification is never disabled. Keycloak requires HTTPS for every request (`sslRequired=all`).
+- **Multi-factor authentication (Phase 9)**:
+  - Keycloak-native TOTP for every HR and administrator sign-in, with single-use recovery codes
+  - enrolment forced at first sign-in, with no way to skip it
+  - password grants cannot bypass it
+  - brute-force protection covers codes
+  - secrets and codes never leave Keycloak (the live scripts keep test secrets in memory only)
+  - the master-realm administrator and the Jenkins break-glass account stay independent recovery paths
 - **Redis (Phase 8)**:
   - private network only, no host port, no disk persistence, non-root
   - the default user is disabled; least-privilege ACL users per purpose (key prefix and command
@@ -800,6 +888,7 @@ Trusted Root Certification Authorities → "Caddy Local Authority").
 | **6** | Jenkins CI/CD (checkout → validation → tests → build → deploy → health check), GitHub polling, Jenkins login via Keycloak | ✅ Done |
 | **7** | Final hardening (Content Security Policy, Permissions-Policy, active-content PDF rejection), full verification, evidence, demo runbook, report and presentation outlines | ✅ Done |
 | **8** | Redis cache (two-tier with MySQL fallback, least-privilege ACL, pipeline support) | ✅ Done |
+| **9** | Role-based MFA in Keycloak (TOTP, recovery codes, forced enrolment, idempotent provisioning, rollback) | ✅ Done |
 
 **Known limitations** (by decision, see [requirements checklist](docs/requirements-checklist.md#4-outstanding-items-not-implemented-by-decision)):
 - no Active Directory (Keycloak only)

@@ -43,11 +43,27 @@
       },
       {
         "name": "hr",
-        "description": "BluePortal HR staff: all employee records including salary history."
+        "description": "BluePortal HR staff: all employee records including salary history.",
+        "composite": true,
+        "composites": {
+          "realm": [
+            "mfa-required"
+          ]
+        }
       },
       {
         "name": "admin",
-        "description": "BluePortal administrator: user access and audit log. No salary access unless also HR."
+        "description": "BluePortal administrator: user access and audit log. No salary access unless also HR.",
+        "composite": true,
+        "composites": {
+          "realm": [
+            "mfa-required"
+          ]
+        }
+      },
+      {
+        "name": "mfa-required",
+        "description": "Multi-factor authentication required (TOTP or recovery code). Part of hr and admin; never assign to employee. Flows: scripts/keycloak/setup-mfa.sh."
       }
     ],
     "client": {

@@ -10,7 +10,9 @@ the project folder). Plan **about 12 minutes** for the demo itself plus preparat
 | 1 | Start Docker Desktop and wait until it is running | whale icon steady |
 | 2 | `docker compose --profile ci up -d` | all services start |
 | 3 | `docker compose --profile ci ps` | `app`, `caddy`, `keycloak`, `mysql`, `jenkins` **(healthy)**, `jenkins-agent` Up (first Jenkins start ~2–3 min) |
-| 4 | `python .\scripts\sso\verify-sso.py` | `RESULT: 62/62 checks passed` and "the local CA is trusted by this Windows user" |
+| 4 | `python .\scripts\sso\verify-sso.py` (asks for the `hr.demo` and `admin.demo` codes) | `RESULT: 65/65 checks passed` and "the local CA is trusted by this Windows user" |
+| 4a | **Once:** enrol `hr.demo` and `admin.demo` with your phone (README *Enrolling the demo accounts*); keep their recovery codes safe and off-screen | the authenticator app shows two BluePortal entries |
+| 4b | `python .\scripts\sso\verify-mfa.py` | `RESULT: 44/44 checks passed` (temporary users; your demo enrolment is not touched) |
 | 5 | `python .\scripts\jenkins\verify-jenkins.py` | `RESULT: 38/38 checks passed` |
 | 6 | Open Jenkins as `admin.demo` → **BluePortal CI/CD**: the last build is green and from GitHub | otherwise press **Build Now** once and wait for SUCCESS (~4 min) |
 | 7 | Plan the small visible code change for the pipeline demo (section 3, act 5), make sure `git status` is clean, and keep a PDF ready for the upload demo | |
@@ -25,11 +27,12 @@ records in the lists (it creates a resolved test request and two removed test do
 | Account | Person (employee number) | BluePortal role(s) | Jenkins role |
 |---|---|---|---|
 | `employee.demo` | Georgi Facello (#10001) | Employee | none (refused) |
-| `hr.demo` | Karsten Sigstam (#110228) | Employee + HR | developer: start/cancel builds, read results |
-| `admin.demo` | Lucien Rosenbaum (#10046) | Administrator | administrator |
+| `hr.demo` | Karsten Sigstam (#110228) | Employee + HR, **MFA** | developer: start/cancel builds, read results |
+| `admin.demo` | Lucien Rosenbaum (#10046) | Administrator, **MFA** | administrator |
 | `jenkins-recovery` | – (local break-glass account) | – | administrator, works without Keycloak |
 
-Passwords: `.env` (`BLUEPORTAL_DEMO_*_PASSWORD`, `JENKINS_RECOVERY_PASSWORD`). Accounts live in
+`hr.demo` and `admin.demo` also need the 6-digit code from the authenticator app (Phase 9);
+`employee.demo` does not. Passwords: `.env` (`BLUEPORTAL_DEMO_*_PASSWORD`, `JENKINS_RECOVERY_PASSWORD`). Accounts live in
 Keycloak (realm `blueportal`); there is **no Active Directory** (if asked, see section 6).
 
 ## 3. Recommended live sequence (~12 minutes)
@@ -41,8 +44,11 @@ Each act shows a feature **and** a security property. Times are a guide.
    Click the padlock: certificate from the BluePortal local CA.
 2. **Sign in with BluePortal SSO** → Keycloak login page (`sso.blueportal.localhost`). Point out:
    the password is typed into Keycloak, never into BluePortal (OIDC + PKCE).
-3. Sign in as `hr.demo` → HR dashboard (240,124 current employees, charts from the original
-   `employees` database).
+3. Sign in as `hr.demo`: after the password Keycloak asks for the **authenticator code** (MFA for
+   HR and administrators). Enter the code from the phone → HR dashboard (240,124 current employees,
+   charts from the original `employees` database).
+4. Point out: `employee.demo` will sign in with a password only (Act 2), and opening Jenkins later
+   in this browser needs **no** second password or code (one SSO session).
 
 **Act 2: Employee database and role-based access (3 min).** *Presenter B*
 1. **Employee directory** → search `Facello` → open Georgi Facello (#10001): HR sees salary
@@ -100,6 +106,12 @@ Each act shows a feature **and** a security property. Times are a guide.
   in `.env`, which is git-ignored; Jenkins gets its secrets as files, not environment variables.
 - **"Why a separate Jenkins agent?"** Docker socket access equals root on the Docker host, so only
   a dedicated agent restricted to one job has it; the Jenkins web UI has none.
+- **"How is MFA enforced?"** Inside Keycloak, before any token is issued: the realm role
+  `mfa-required` (part of HR and admin) triggers TOTP. The first sign-in forces setup with a QR code
+  and recovery codes; there is no way around it, not even with a password grant. Employees are not
+  affected, and BluePortal's code did not change.
+- **"What if a phone is lost?"** Single-use recovery codes (*Try Another Way*). If those are lost
+  too, an administrator deletes the user's second factors in Keycloak and the user enrols again.
 - **"What does the CSP do?"** It stops injected scripts from running: the browser only executes
   scripts and styles served by BluePortal itself (verified: 0 violations on 30 pages).
 
@@ -116,6 +128,8 @@ Each act shows a feature **and** a security property. Times are a guide.
 | Jenkins build waits for an executor | `docker compose --profile ci up -d jenkins-agent` |
 | Pipeline fails at "Target environment" | `docker compose up -d` (MySQL, Keycloak, Caddy must be healthy) |
 | Keycloak down, Jenkins sign-in impossible | `https://jenkins.blueportal.localhost/login` with `jenkins-recovery` (break-glass) |
+| "Invalid authenticator code" | Phone clock must be automatic; wait for the next code (each works once). Use a recovery code via **Try Another Way** if needed |
+| HR/admin shown the QR setup page during the demo | The account was never enrolled (or its authenticator was reset): enrol it now (1 minute) and keep the recovery codes off-screen |
 | Anything else | Show the recorded evidence in `docs/screenshots/` and `docs/evidence/` |
 
 More: README → *Troubleshooting*.

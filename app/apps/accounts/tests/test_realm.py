@@ -60,7 +60,7 @@ class RealmFileTests(SimpleTestCase):
         self.assertNotIn("http://", json.dumps(c))
 
     def test_roles_and_claims(self):
-        self.assertEqual({r["name"] for r in self.realm["roles"]["realm"]}, {"employee", "hr", "admin"})
+        self.assertEqual({r["name"] for r in self.realm["roles"]["realm"]}, {"employee", "hr", "admin", "mfa-required"})
         claims = {m["config"]["claim.name"]: m["config"] for m in self.client_cfg["protocolMappers"]}
         for claim in ("bp_roles", "employee_number"):
             self.assertEqual(claims[claim]["userinfo.token.claim"], "true")
@@ -89,6 +89,28 @@ class RealmFileTests(SimpleTestCase):
         self.assertEqual(users["admin.demo"]["realmRoles"], ["admin"])  # no HR: no salary access
         for user in users.values():
             self.assertRegex(user["attributes"]["employee_number"][0], r"^\d{5,6}$")
+
+
+class MfaRoleTests(SimpleTestCase):
+    """Phase 9: role-based MFA. The flows are built by scripts/keycloak/setup-mfa.sh;
+    the realm file carries the role so fresh installations have it too."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.roles = {r["name"]: r for r in load_realm()["roles"]["realm"]}
+
+    def test_hr_and_admin_include_mfa_required_but_employee_never(self):
+        self.assertEqual(self.roles["hr"]["composites"], {"realm": ["mfa-required"]})
+        self.assertEqual(self.roles["admin"]["composites"], {"realm": ["mfa-required"]})
+        self.assertFalse(self.roles["employee"].get("composite"))
+        self.assertNotIn("composites", self.roles["employee"])
+        self.assertNotIn("composites", self.roles["mfa-required"])      # grants nothing by itself
+
+    def test_no_user_gets_mfa_required_directly(self):
+        # Always inherited from hr/admin, so removing HR also removes the requirement.
+        for user in load_realm()["users"]:
+            self.assertNotIn("mfa-required", user["realmRoles"], user["username"])
 
 
 class JenkinsClientTests(SimpleTestCase):

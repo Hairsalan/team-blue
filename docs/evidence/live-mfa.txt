@@ -1,0 +1,70 @@
+2026-11-29 23:23 UTC
+$ python scripts/sso/verify-mfa.py
+[Keycloak configuration]
+  PASS  realm uses the BluePortal MFA flows (browser + password grant)
+  PASS  role mfa-required is part of hr and admin, never employee
+  PASS  TOTP policy: 6 digits, 30 s, HmacSHA1, a code can be used only once
+  PASS  enrolment actions enabled (authenticator setup, recovery codes)
+  PASS  master realm (Keycloak's own administrator) is unchanged
+
+[employee: password only]
+  PASS  employee signs in with username and password only (no OTP page)
+  PASS  employee permissions unchanged (HR ticket management: 403)
+
+[HR: first sign-in forces enrolment]
+  PASS  after the password, Keycloak shows the authenticator setup with a QR code
+  PASS  not signed in to BluePortal before enrolment is finished
+  PASS  starting the sign-in again leads back to the setup (cannot be skipped)
+  PASS  a wrong code is refused during setup
+  PASS  after a valid code: recovery codes are shown once and must be confirmed
+  PASS  enrolment complete: signed in to BluePortal
+  PASS  Keycloak now stores an authenticator and recovery codes for the user
+  PASS  HR permissions unchanged (ticket management 200, salary visible, administration 403)
+
+[HR: fresh sign-in]
+  PASS  after the password, the authenticator code is required (no new setup)
+  PASS  a wrong code is refused
+  PASS  a valid code signs the user in
+  PASS  same Keycloak session: Jenkins sign-in without password or code again
+
+[HR: recovery codes]
+  PASS  'Try another way' offers a recovery code, and a recovery code signs in
+  PASS  a used recovery code is refused (single use)
+  PASS  the next unused recovery code works
+
+[HR: new recovery codes (documented procedure)]
+  PASS  after the authenticator code, a new set of 12 recovery codes is shown
+  PASS  an unused code of the OLD set no longer works
+  PASS  the first NEW code works
+
+[administrator]
+  PASS  first sign-in through Jenkins also forces enrolment
+  PASS  after enrolment: Jenkins administrator (jenkins-admin, /manage 200)
+  PASS  same session: BluePortal administration without another prompt
+  PASS  administrator still sees no salaries
+  PASS  fresh sign-in: administrator must enter the authenticator code
+  PASS  administrator signed in after the code
+
+[password grant (admin-cli) cannot bypass MFA]
+  PASS  HR user without a code: refused
+  PASS  HR user with a valid code: accepted
+  PASS  employee: password only, as before
+
+[role changes]
+  PASS  employee who receives HR must set up MFA at the next sign-in
+  PASS  ... and then has HR access
+  PASS  after HR is removed, the user's own authenticator is still asked for (it stays configured)
+  PASS  ... and HR access is gone (403)
+  PASS  administrator who also receives HR stays subject to MFA
+  PASS  ... and gains HR access (salary visible) with administration kept
+
+[demo accounts: expected behaviour (never enrolled by this script)]
+  PASS  employee.demo: signs in with password only
+  PASS  hr.demo: a second factor is required after the password (configure-totp)
+  PASS  admin.demo: a second factor is required after the password (configure-totp)
+
+[Jenkins break-glass administrator (no Keycloak, no MFA)]
+  PASS  break-glass account still signs in and administers Jenkins
+
+Temporary users deleted (Keycloak and BluePortal).
+RESULT: 44/44 checks passed
