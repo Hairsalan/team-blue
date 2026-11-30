@@ -100,7 +100,9 @@ extensions in [docs/architecture.md](docs/architecture.md#future-extensions)).
           network         ▼                  ▼                       ▼
                    BluePortal (Django) ─►  Keycloak  ◄─OIDC (HTTPS)─ Jenkins controller (0 executors,
                           │   OIDC via Caddy (HTTPS)                 │  no Docker access)
-                          ▼                                          │ WebSocket
+                          ├─► Redis (cache, private; on outage:      │ WebSocket
+                          │   MySQL cache table)                     │
+                          ▼                                          │
                    MySQL 8.4: employees (READ-ONLY) ·                ▼
                    blueportal · keycloak (not published)       Jenkins agent ── Docker socket ──► builds,
                                                                (blueportal-pipeline only)    tests, deploys "app"

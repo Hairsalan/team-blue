@@ -25,6 +25,8 @@ Why a modular monolith and not microservices:
                         │        │      └───────────────────────────► keycloak:8080  Keycloak (OIDC IdP)  │
                         │        │  network aliases: the two public       │   ▲      back channel: https://sso…
                         │        │  names resolve to Caddy in-network     │   └──── via Caddy, CA-verified │
+                        │        │                                        ├──► redis:6379  Redis (cache)   │
+                        │        │                                        │    fallback: MySQL bp_cache    │
                         │        │                                        ▼                                │
                         │        │                       MySQL 8.4: employees (read-only) · blueportal · keycloak
   https://jenkins.blueportal.localhost ─► Caddy ──► jenkins:8080  Jenkins controller ──OIDC via Caddy──► Keycloak
